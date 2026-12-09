@@ -23,6 +23,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --release --locked
 python3 tests/integration.py
+python3 tests/subagents.py
+python3 tests/editor.py
 ```
 
 Python 3.11+、Git 和 `sqlite3` 仅用于集成测试或相应运行功能。集成测试使用临时目录，不修改日常 Codex 配置。预览命令如下：

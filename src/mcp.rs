@@ -68,7 +68,27 @@ pub fn serve(
                 let cfg = config.as_ref().map_err(|e| e.clone())?;
                 let snapshot = Snapshot::parse(p["_meta"][STATE].clone())?;
                 let local = runtime.read(&snapshot, cfg)?;
-                let rendered = render::render(&snapshot, cfg, &local, crate::now()?, &home)?;
+                let mut children = Vec::new();
+                if let Some(Ok(tasks)) = &local.children {
+                    for child in tasks {
+                        if !child.visible(cfg.subagent.as_ref().is_some_and(|s| s.show_completed)) {
+                            continue;
+                        }
+                        children.push(render::ChildView {
+                            snapshot: child.snapshot.clone(),
+                            local: runtime.child_local(child, cfg)?,
+                        });
+                    }
+                }
+                let rendered = render::render_all(
+                    &snapshot,
+                    cfg,
+                    &local,
+                    &children,
+                    crate::now()?,
+                    &home,
+                    None,
+                )?;
                 if rendered.diagnostics != previous_diagnostics {
                     for message in &rendered.diagnostics {
                         eprintln!("codex-ccline [{}]: {message}", snapshot.thread.id);

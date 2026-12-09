@@ -1,6 +1,6 @@
 # Codex adaptation of the supplied CCometixLine 2.0.1 layout.
 # cache = cumulative cache-read input / total input; no expiry estimate.
-# Claude subagent rows are not part of this provider.
+# Subagents are read from Codex's local parent-child and turn records.
 version = 2
 preset = "cometix"
 palette = "terminal"
@@ -18,14 +18,31 @@ end = "flat"
 width = "auto"
 padding = "auto"
 reserve = 0
+max_rows = 3
 
 [git]
 cache_ms = 2000
+timeout_ms = 2000
 
 [update]
-# No public release source exists for this local package yet.
+# Opt in to release checks against pengts/codex-ccline.
 check = false
 interval_hours = 24
+
+[subagent]
+enabled = true
+refresh_ms = 2000
+show_completed = false
+left = [
+    { metric = "task.label", icon = "" },
+    "task.status",
+    "model",
+    { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
+    "task.elapsed",
+    "git",
+    { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
+]
+right = []
 
 [[line]]
 left = [

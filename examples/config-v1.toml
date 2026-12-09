@@ -1,0 +1,40 @@
+# Codex adaptation of the supplied CCometixLine 2.0.1 layout.
+# cache = cumulative cache-read input / total input; no expiry estimate.
+# Claude subagent rows are not part of this provider.
+version = 2
+preset = "cometix"
+palette = "terminal"
+skin = "plain"
+fill = "solid"
+glyphs = "unicode"
+color_depth = "auto"
+separator = " | "
+
+[powerline]
+join = "flat"
+end = "flat"
+
+[layout]
+width = "auto"
+padding = "auto"
+reserve = 0
+
+[git]
+cache_ms = 2000
+
+[update]
+# No public release source exists for this local package yet.
+check = false
+interval_hours = 24
+
+[[line]]
+left = [
+    "model",
+    { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
+    "session_name",
+    "duration",
+    "git",
+    { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
+    "cache",
+]
+right = []

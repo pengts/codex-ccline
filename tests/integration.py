@@ -96,7 +96,9 @@ def main():
         (repo / "example.txt").write_text("sample\n")
         original = '# preserved user comment\nmodel="test"\n[mcp_servers.other]\ncommand="echo"\n[tui]\nstatus_line=["model"]\n'
         (home / "config.toml").write_text(original)
-        command(binary, "install", "--codex-home", home, "--config", ROOT / "config.toml", "--activate")
+        main_config=base / "main-config.toml"
+        main_config.write_text((ROOT / "config.toml").read_text().replace("enabled = true", "enabled = false"))
+        command(binary, "install", "--codex-home", home, "--config", main_config, "--activate")
         installed = home / "codex-ccline/codex-ccline"
         config = home / "codex-ccline/config.toml"
         state = tomllib.loads((home / "config.toml").read_text())
@@ -184,14 +186,14 @@ def main():
             assert "超过" in stderr, stderr
 
         invalid = base / "invalid.toml"
-        invalid.write_text(config.read_text().replace("check = false", "check = true"))
+        invalid.write_text(config.read_text().replace("cache_ms = 2000", "cache_ms = 0"))
         check = subprocess.run([str(installed), "check", "--config", str(invalid)], capture_output=True, text=True)
-        assert check.returncode != 0 and "更新源" in check.stderr
+        assert check.returncode != 0 and "cache_ms" in check.stderr
         bad_provider = Provider(installed, invalid, home)
         try:
             assert "result" in bad_provider.request("tools/list", {})
             result = bad_provider.request("resources/read", {"uri": URI, "_meta": {KEY: snapshot}})
-            assert "更新源" in result["error"]["message"]
+            assert "cache_ms" in result["error"]["message"]
         finally:
             bad_provider.close()
 

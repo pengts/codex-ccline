@@ -3,16 +3,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Snapshot {
     pub app: App,
     pub thread: Thread,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct App {
     pub cli_version: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Thread {
     pub id: String,
     pub name: Option<String>,
@@ -21,31 +21,31 @@ pub struct Thread {
     pub workspace: Workspace,
     pub usage: Usage,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Agent {
     pub state: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Model {
     pub display_name: String,
     pub reasoning_level: Option<String>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Workspace {
     pub cwd: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Usage {
     pub context: Context,
     pub total: Option<Total>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Context {
     pub context_window_size: Option<u64>,
     pub used_tokens: Option<u64>,
     pub used_percentage: Option<f64>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Total {
     pub total_input_tokens: u64,
     pub cache_read_input_tokens: u64,

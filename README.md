@@ -2,7 +2,7 @@
 
 基于 [CCometixLine 2.0.1](https://github.com/Haleclipse/CCometixLine/tree/v2.0.1) 的轻量 Codex CLI 原生状态栏，用 Rust 实现。
 
-在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量和累计缓存命中率。通过 Codex 的实验性 MCP 状态栏接口接入，保留终端背景和简洁的单行布局。
+在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量和累计缓存命中率。通过 Codex 的实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
 
 [快速开始](#快速开始) · [配置](#配置) · [指标口径](#指标口径) · [常见问题](#常见问题) · [参与开发](CONTRIBUTING.md)
 
@@ -18,27 +18,36 @@
 - 字段可增删、排序，可调整图标、颜色、分隔符和上下文仪表样式。
 - 一个常驻 Rust 进程处理状态栏请求，刷新时不重新启动渲染程序。
 - Git 查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
-- 状态栏服务不发起网络请求，不依赖 Node.js、tmux 或修改版 Codex。
+- 默认不发起网络请求；启用更新检查后仅访问本项目 GitHub Releases，不依赖 Node.js、tmux 或修改版 Codex。
+- 子代理按父会话精确绑定，根据回合记录区分运行、完成、失败和中断。
+- `edit` 提供终端交互配置和样例预览；支持 13 套配色与四种皮肤。
 - 缺失数据和读取错误会明确显示，不用虚假的零值代替。
 
 ## 当前状态与兼容性
 
-当前版本为 **0.1.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.2.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
-| Codex CLI | 要求 0.171.0 或更高，需支持实验性 **Custom status line**；实际终端接入已验证 0.172.0 |
+| Codex CLI | 要求 0.171.0 或更高，需支持实验性 **Custom status line**；实际终端接入已验证 0.172.0 和 0.174.0；左右对齐及填充皮肤需要 0.174.0+ |
 | 操作系统 | 已在 macOS Apple Silicon 上构建和测试；其他系统尚未验证 |
 | Rust | 仅源码构建需要；`Cargo.toml` 声明最低 1.88，实际构建使用 1.100.1，建议使用当前 stable |
 | 系统编译工具 | 源码构建需要可用的本机链接器；macOS 通常使用 Xcode Command Line Tools |
 | Git | 启用 `git` 字段时，`git` 必须在 Codex 服务进程的 `PATH` 中 |
-| SQLite CLI | 启用 `duration` 且 Codex 使用 `state_5.sqlite` 时，需要支持 `-json` 的 `sqlite3` |
+| SQLite CLI | 显示子代理，或 `duration` 读取 `state_5.sqlite` 时，需要支持 `-json` 的 `sqlite3` |
+| curl | 启用更新检查或执行 `update` 时需要 |
 | 字体 | 默认 `unicode` 无需 Nerd Font；选择 `nerd` 时需要相应字体 |
 | Python | 仅集成测试需要 Python 3.11+；运行状态栏不需要 |
 
 状态栏接口仍是 Codex 的实验性功能。本项目没有修改 Codex 二进制，但接口和本地会话存储格式的变化可能需要适配。接口来源见 [Codex 0.172.0 官方示例](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)。
 
-当前配置支持 ccline 的一个明确子集：`cometix` 预设、`terminal` 配色、`plain` 皮肤及一个左侧字段组。暂不支持交互式配置界面、右侧字段组、多行配置、其他皮肤、子代理独立行和自动更新检查。
+### 第二版与宿主限制
+
+- **0.171–0.173**：支持 `plain` / `bracket`、主行和子代理多行，`right` 必须为空。
+- **0.174.0+**：增加自动左右对齐、`pill` / `powerline` 背景绘制。填充皮肤需要 `glyphs = "nerd"` 和 Nerd Font，不会静默替换成别的皮肤。
+- **多行需要 Codex 全屏模式。** 非全屏/终端滚动模式通常只为状态栏保留一行；插件无法增加宿主分配的高度。
+- 全屏底部通常最多容纳 3–4 行，提示栏、窄窗口和换行还会占用空间。`layout.max_rows` 是插件输出上限，不是扩展 Codex 高度的开关。
+- 仍不提供缓存到期倒计时、无来源的性能估算、Claude 专属指标、自定义主题文件或全部 ccline 预设。
 
 ## 快速开始
 
@@ -74,6 +83,25 @@ cargo build --release --locked
 ### 3. 重启 Codex CLI
 
 在 `/statusline` 中打开 **Choose a status line provider**，确认选中 **Codex CCometixLine**。新会话尚未产生统计数据时，部分字段显示“未提供”是正常状态。
+
+### 4. 让子代理显示在下方
+
+在 Codex 中用 `/tui` 选择全屏模式，重启后生效。也可以在 **Codex 全局配置**的已有 `[tui]` 表中设置：
+
+```toml
+[tui]
+fullscreen_transcript = true
+```
+
+不要重复创建已有的 `[tui]` 表，也不要把此项写进本插件的显示配置。使用 `--no-alt-screen` 会限制全屏模式；请从正常终端启动 Codex。
+
+默认配置启用子代理，保留最多 3 行：主状态行、子代理行以及必要的剩余任务提示。要完整显示三个子代理，通常需要 4 行空间；即使设 `max_rows = 4`，宿主仍可能因提示栏而裁剪。
+
+```sh
+./target/release/codex-ccline preview --config ./config.toml --subagents
+```
+
+这个命令的三个子代理是固定样例。实际接入已使用隔离的 Codex 0.172.0 全屏终端与模拟任务记录验证，不会为了验证而启动模型任务。
 
 ### 使用自定义 Codex home 或 TCodex
 
@@ -116,7 +144,7 @@ left = [
 right = []
 ```
 
-删除某个条目即可停用该字段，移动条目即可调整顺序。一个非空 `left` 最多包含 12 个条目。
+删除某个条目即可停用该字段，移动条目即可调整顺序。每行左右两侧合计最多 12 个条目，至少一侧非空。增加 `[[line]]` 可以增加主状态行。
 
 修改后检查并预览：
 
@@ -127,6 +155,45 @@ right = []
 
 自定义目录请为命令添加 `--codex-home`，或直接用 `--config` 指向显示配置。**修改配置后需要重启 Codex**，服务启动时才会重新加载配置。
 
+### 子代理配置
+
+```toml
+[subagent]
+enabled = true
+refresh_ms = 2000
+show_completed = false
+left = [
+    { metric = "task.label", icon = "" },
+    "task.status",
+    "model",
+    "task.elapsed",
+    { metric = "context", widget = "gauge", format = "{pct}%[ · {tokens} tokens]" },
+]
+right = []
+```
+
+`show_completed = false` 隐藏完成、中断和关闭的任务，失败及数据读取错误仍显示。`refresh_ms` 允许 500–60000。当前显示直属子代理，不把无关会话或孙级任务混入列表；切换到某个子代理后可以查看它自己的直属任务。
+
+空间不足时最后一行显示“另 N 个子代理”及名称；完整列表可在 Codex `/subagents` 中查看。尚未开始的任务显示“启动中”；`open` 父子关系本身不表示任务仍在运行。
+
+任务来源是 `state_5.sqlite.thread_spawn_edges` 的精确父子关系。分页会话从 `thread_history_1.sqlite.thread_turns` 读取最新回合；legacy 会话按元数据中的精确路径增量读取 rollout。只在配置 `context` / `cache` 时为分页子代理读取其 rollout，缺少相应记录则明确显示“未提供”。已损坏的数据保持错误，修复后重启；不会显示旧指标冒充正常结果。
+
+子代理上下文百分比遵循已核对的 Codex 0.172 口径：最后一条 `token_count` 的当前 token 数与窗口大小，扣除该版本规定的 12000-token 固定基线计算百分比。主会话仍直接使用官方快照中的百分比。压缩后没有新用量时显示未提供，不将累计 token 当作当前上下文。
+
+### 交互式编辑
+
+```sh
+./target/release/codex-ccline edit --config ./config.toml
+```
+
+- `↑` / `↓` 选择，`Enter` 切换设置或编辑字段；字段可输入名称或 TOML 内联表。
+- `Tab` 在各主行的 left/right 与子代理 left/right 之间切换。
+- `J` / `K` 排序，`Delete` 删除字段，`n` 新增主行，`D` 删除当前主行。
+- `Ctrl+S` 校验并保存，`q` / `Esc` 放弃。非法配置不会保存。
+- 下方预览是样例，不是实时统计；终端过小时可能需要扩大窗口查看。
+
+已有 0.1 配置可以继续使用。编辑器只在保存时把新增选项写入文件；没有 `[subagent]` 的旧配置会保持关闭，用户可在编辑器中开启。
+
 ### 外观与缓存选项
 
 | 配置 | 支持的值或含义 |
@@ -135,12 +202,16 @@ right = []
 | `color_depth` | `auto`、`16`、`256`、`truecolor`、`none`；`auto` 在存在 `NO_COLOR` 时关闭颜色，否则保留配置色彩，由宿主绘制 |
 | `separator` | 非空分隔符，两侧空格数需相同且为 0–8；例如 `" \| "` |
 | `git.cache_ms` | 250–60000 毫秒，默认 2000 |
-| `update.check` | 当前必须为 `false`，没有自动更新源 |
-| `update.interval_hours` | 必须大于 0；当前不执行更新检查，因此不会触发定时任务 |
+| `git.timeout_ms` | 250–30000 毫秒，默认 2000；共享盘可按实测适当调高 |
+| `layout.max_rows` | 1–8，默认 3；启用子代理需至少留一行，实际可见高度仍由 Codex 决定 |
+| `update.check` | 默认 `false`；开启后按需检查本仓库正式 Releases，并要求主行含 `update` 字段以显示结果或错误 |
+| `update.interval_hours` | 成功检查结果的缓存时长，必须大于 0，默认 24 小时 |
 
-以下选项目前固定：`version = 2`、`preset = "cometix"`、`palette = "terminal"`、`skin = "plain"`、`fill = "solid"`、`powerline.join/end = "flat"`、`layout.width/padding = "auto"`、`layout.reserve = 0`、`right = []`。
+固定兼容选项为：`version = 2`、`preset = "cometix"`、`layout.width/padding = "auto"`、`layout.reserve = 0`。
 
-窗口宽度和最终折行、裁剪由 Codex 决定。窄窗口可能显示省略号；当前尚未实现 ccline 的字段优先级压缩。配置未知字段或未支持的选项会报错，不会默默忽略。
+`skin` 支持 `plain`、`bracket`、`pill`、`powerline`；`fill` 支持 `solid`、`tinted`。`palette` 支持 `terminal`、`catppuccin-mocha`、`catppuccin-latte`、`dracula`、`nord`、`tokyo-night`、`rose-pine`、`gruvbox`、`anthropic-clay`、`powerline-dark`、`powerline-light`、`powerline-rose-pine`、`powerline-tokyo-night`。
+
+Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`backslant`、`flame`、`pixel`。窗口空间不足时宿主可能显示省略号，当前不实现 ccline 全部字段优先级压缩策略。
 
 ### 单个字段选项
 
@@ -173,6 +244,10 @@ right = []
 | `git` | 分支、工作区状态、ahead/behind；`*` 表示有改动 | `branch`、`status`、`ahead`、`behind` |
 | `context` | Codex 报告的当前上下文占用百分比与 token 数 | `pct`、`tokens`、`window` |
 | `cache` | 当前会话累计输入 token 的缓存命中率 | `hit`、`read`、`input` |
+| `update` | 新正式版本提示；已是最新或尚无 Release 时不显示 | `version` |
+| `task.label`、`task.name` | 子代理规范路径/名称，缺失时显示其 ID | `name` |
+| `task.status` | 子代理回合状态 | `status` |
+| `task.elapsed` | 当前或最近回合耗时；已结束时停止增长 | `elapsed` |
 
 缓存命中率计算方式为：
 
@@ -193,18 +268,21 @@ right = []
 
 ## 运行开销
 
-2026-12-09 在一台 macOS Apple Silicon 机器上的 release 构建短时测试：
+2026-12-10 在 macOS Apple Silicon 上对 **0.2.0** release 构建做短时测试：
 
 | 测量项 | 结果 |
 | --- | --- |
-| 可执行文件大小 | 约 1 MB |
-| 单个状态栏服务 RSS | 约 2.9 MiB |
-| 500 次缓存刷新往返中位数 / P95 | 约 0.10 ms / 0.14 ms |
-| 4 个并行服务合计 RSS | 约 11.5 MiB |
+| 可执行文件大小 | 约 1.4 MB |
+| 关闭子代理时服务 RSS | 约 3.3 MiB |
+| 500 次主行缓存刷新中位数 / P95 | 约 0.09 ms / 0.14 ms |
+| 三个活动子代理时服务 RSS | 约 3.4 MiB |
+| 三个子代理的 500 次刷新中位数 / P95 | 约 0.14 ms / 0.16 ms |
 
-500 次刷新测试使用样例快照、临时 Git 仓库和已缓存的本地数据；四进程测试持续 6 秒，每秒读取状态栏，Git 缓存周期为 2 秒。数字不包含 Codex 绘制开销，服务 RSS 不包含临时 `git` / `sqlite3` 子进程，也不代表大型仓库或长期运行的表现。
+测试使用样例快照、临时 Git 仓库及模拟父子关系/回合记录；子代理场景继续以每秒一次读取 5 秒，后台查询按默认 2 秒周期进行。子代理日志未提供上下文时显示未提供；上述数字不衡量大型 rollout 首次扫描。
 
-可以使用下方的 `tests/integration.py --benchmark` 在自己的环境测量单进程结果。缓存命中时不重新查找会话；Git 缓存过期时后台刷新，状态栏会标注刷新中。没有后台网络轮询。
+数据不包含 Codex 绘制开销，RSS 不包含临时 `git` / `sqlite3` / `curl` 子进程，也不代表大型仓库或长期运行。交互式配置界面只在运行 `edit` 时启用。默认关闭更新检查；打开后的网络行为见下方说明。
+
+可以运行 `tests/integration.py --benchmark` 重测主状态行的延迟、内存和短时空闲 CPU 时间。
 
 ## 命令
 
@@ -212,7 +290,9 @@ right = []
 
 | 命令 | 用途 |
 | --- | --- |
-| `preview` | 用内置样例预览；支持 `--plain` 或 `--json` |
+| `preview` | 用内置样例预览；支持 `--plain`、`--json`、`--subagents`、`--width N` |
+| `edit` | 交互配置、排序、左右分组、多行和皮肤预览 |
+| `update` | 手动检查本项目 GitHub 正式 Releases，不安装更新 |
 | `check` | 检查显示配置；错误时退出码非零 |
 | `render --snapshot FILE` | 读取一个 Codex `StatuslineState` JSON，结合本地数据渲染一次 |
 | `serve` | 通过标准输入/输出运行 MCP 服务，由 Codex 调用 |
@@ -224,6 +304,14 @@ right = []
 `--config FILE` 指定本项目的显示配置，`--codex-home DIR` 指定 Codex 数据目录，两者含义不同。缺失的显式配置路径会报错。`serve` 没有请求时会等待，这是正常行为。
 
 ## 更新与卸载
+
+### 更新提示
+
+0.174.0+ 可以把 `"update"` 放在主行 `right`；旧版放在 `left`。同时设 `[update] check = true`。通过 `curl` 查询 `pengts/codex-ccline` 的正式 Releases，不读认证文件，不自动下载或执行更新。
+
+成功结果缓存到 `<Codex home>/codex-ccline/update-cache.json`，默认 24 小时后再次检查。没有正式发布版本是有效的空结果；网络失败、限流、格式错误会显示错误并停止该进程内自动重试，重启或手动运行 `update` 再检查。当前环境真实网络检查遇到 GitHub HTTP 403，已确认明确报错；空列表、新版本和错误响应通过离线测试覆盖。
+
+### 更新程序
 
 在源码目录更新并重新安装：
 
@@ -257,11 +345,13 @@ TCodex 示例：
 | `duration: 未记录` | 当前会话尚无可读取的起始记录；不推测时长，会话状态变化后再查询 |
 | `context: 未提供` / `cache: 未提供` | Codex 尚未提供相应统计；输入 token 为零时缓存比例也未定义 |
 | 字段显示“错误” | 查看 MCP stderr 中的具体原因，或使用实际快照运行 `render`；修复后重启服务，失败结果不会被自动重试掩盖 |
-| `git: 错误` | 确认 Codex 的 `PATH` 中有 Git、目录有效；查询超过 750 ms 会停止并报告错误 |
+| `git: 错误` | 确认 Git 和仓库有效；按 `git.timeout_ms` 超时。共享盘可设为 3000–5000 后检查并重启 |
 | `duration: 错误` | 检查 `sqlite3` 和会话数据库/记录格式；数据库错误不会转而使用 rollout 时间 |
 | 配置修改后没有变化 | 先执行 `check`，然后重启 Codex；配置不热加载 |
 | 状态栏没有颜色 | 检查 `color_depth` 和 `NO_COLOR`；默认尊重 `NO_COLOR`，宿主主题也影响最终颜色 |
-| 右侧字段看不到或出现省略号 | 0.1.0 要求 `right=[]`；终端太窄时请减少左侧字段或加宽窗口 |
+| 子代理只在正文出现，底部不显示 | 确认启用 `[subagent]`，并启用 Codex 全屏模式；不要使用 `--no-alt-screen` |
+| 右侧或填充皮肤报版本错误 | 需要 Codex 0.174.0+；旧版使用 plain/bracket 和空 right |
+| 子代理显示“错误” | 检查 sqlite3、父子关系和回合数据库；不要把损坏数据换成“无任务” |
 
 ## 开发与测试
 
@@ -273,6 +363,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --release --locked
 python3 tests/integration.py
+python3 tests/subagents.py
+python3 tests/editor.py
 ```
 
 集成测试需要 Python 3.11+、Git 和 `sqlite3`，使用临时 Codex home 和临时 Git 仓库，覆盖安装/卸载、MCP 发现与读取、会话隔离、缓存、数据缺失和错误展示。当前集成测试及其进程管理方式已在 macOS 验证。
@@ -293,6 +385,9 @@ src/
   snapshot.rs     Codex 会话快照
   metrics.rs      指标与显示口径
   runtime.rs      Git、会话起始时间和缓存
+  subagents.rs    精确父子关系、回合生命周期和增量用量
+  updates.rs      本项目发布检查与缓存
+  editor.rs       终端配置界面
   mcp.rs          原生状态栏 MCP 服务
   install.rs      安装、注册及卸载
   render/         Codex UI 输出与终端预览

@@ -1,6 +1,6 @@
 [package]
 name = "codex-ccline"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "CCometixLine-style native Codex CLI statusline"
@@ -20,6 +20,8 @@ toml_edit = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
+crossterm = "0.29"
+semver = "1"
 
 [profile.release]
 lto = true

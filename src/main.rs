@@ -1,17 +1,15 @@
 use codex_ccline::{
-    Result,
-    config::Config,
-    install, mcp, render,
-    runtime::{GitInfo, LocalData, Runtime},
-    snapshot::Snapshot,
+    Result, config::Config, install, mcp, render, runtime::Runtime, snapshot::Snapshot,
 };
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "codex-ccline 0.1.0 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
+const HELP: &str = "codex-ccline 0.2.0 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
 
 命令:
   preview                  显示内置样例（不是实时数据）
+  edit                     交互式配置与实时样例预览
+  update                   查询 GitHub 正式发布版本，不自动安装
   render --snapshot FILE   用真实 Codex StatuslineState JSON 渲染一次
   check                    检查配置，出错时返回非零退出码
   serve                    stdio MCP 服务，由 Codex 启动
@@ -22,14 +20,17 @@ const HELP: &str = "codex-ccline 0.1.0 — 基于 CCometixLine 2.0.1 的 Codex �
   --config FILE            显式指定显示配置；不接受缺失或非法配置
   --codex-home DIR          指定 Codex 数据目录（优先于 CODEX_HOME）
   --activate               install 时启用并选择本状态栏
+  --subagents              preview 包含子代理样例
+  --width N                preview 的左右布局宽度
   --json                   preview/render 输出 Codex UI JSON
   --plain                  preview/render 输出无颜色文本
   --version                显示版本
 
 运行要求: Codex CLI >= 0.171.0；Git 字段需要 git；分页会话的时长需要 sqlite3。
 缓存显示累计输入 token 的命中率，不显示缓存过期倒计时。
-主状态行支持 model/dir/session_name/duration/git/context/cache。
-第一版仅支持 plain + terminal 单行；无子代理独立行或自动更新源。
+主状态行支持 model/dir/session_name/duration/git/context/cache/update。
+支持多行、子代理、13 种配色、plain/bracket/pill/powerline；自动左右对齐需要 Codex >=0.174.0。
+子代理多行需要 Codex 全屏模式：/tui 或 tui.fullscreen_transcript=true；不要使用 --no-alt-screen。
 安装后重启 Codex，打开 /statusline 选择 Codex CCometixLine。
 修改显示配置后重启 Codex 以重新加载。
 会话起始时间只查询一次并缓存；尚未落盘时显示“未记录”，会话状态变化后重新查询。
@@ -66,6 +67,8 @@ fn run() -> Result<()> {
     let mut json = false;
     let mut plain = false;
     let mut activate = false;
+    let mut preview_agents = false;
+    let mut width = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => {
@@ -80,6 +83,15 @@ fn run() -> Result<()> {
             "--json" => json = true,
             "--plain" => plain = true,
             "--activate" => activate = true,
+            "--subagents" => preview_agents = true,
+            "--width" => {
+                width = Some(
+                    args.next()
+                        .ok_or("--width 缺少值")?
+                        .parse::<usize>()
+                        .map_err(|_| "--width 必须为正整数")?,
+                )
+            }
             _ => return Err(format!("未知选项 {arg}")),
         }
     }
@@ -88,6 +100,12 @@ fn run() -> Result<()> {
     }
     if json && plain {
         return Err("--json 与 --plain 不能同时使用".into());
+    }
+    if (preview_agents || width.is_some()) && command != "preview" {
+        return Err("--subagents/--width 仅适用于 preview".into());
+    }
+    if width.is_some_and(|w| !(20..=1000).contains(&w)) {
+        return Err("--width 必须为 20..1000".into());
     }
     if activate && command != "install" {
         return Err("--activate 仅适用于 install".into());
@@ -108,11 +126,26 @@ fn run() -> Result<()> {
             binary.display(),
             binary.parent().unwrap().join("config.toml").display()
         );
+        println!(
+            "如需下方子代理行，请在 Codex /tui 中启用全屏模式；升级时保留的旧显示配置需要手动加入 [subagent]。"
+        );
         return Ok(());
     }
     if command == "uninstall" {
         install::uninstall(&codex_home)?;
         println!("已移除 MCP 注册，保留程序和显示配置。");
+        return Ok(());
+    }
+    if command == "update" {
+        let release = codex_ccline::updates::fetch()?;
+        println!(
+            "{}",
+            match codex_ccline::updates::display(&release)? {
+                Some(s) => s,
+                None if release.latest.is_none() => "尚无正式发布版本".into(),
+                None => "当前已是最新正式版本或更新的开发版本".into(),
+            }
+        );
         return Ok(());
     }
     let path = config_path.unwrap_or_else(|| codex_home.join(mcp::SERVER).join("config.toml"));
@@ -125,32 +158,21 @@ fn run() -> Result<()> {
             std::io::stdout().lock(),
         );
     }
+    if command == "edit" {
+        return codex_ccline::editor::run(&path);
+    }
     let cfg = Config::load(&path)?;
     if command == "check" {
         println!("配置有效: {}", path.display());
         return Ok(());
     }
     let now = codex_ccline::now()?;
-    let (snapshot, local) = match command.as_str() {
-        "preview" => {
-            eprintln!("以下为内置样例，不是真实会话数据。");
-            let s = Snapshot::parse(
-                serde_json::from_str(include_str!("../examples/snapshot.json"))
-                    .map_err(|e| e.to_string())?,
-            )?;
-            let data = LocalData {
-                started: Some(Ok(Some(now - 15 * 60))),
-                git: Some(Ok(Some(GitInfo {
-                    branch: "main".into(),
-                    changed: 2,
-                    conflicts: 0,
-                    ahead: 1,
-                    behind: 0,
-                }))),
-                refreshing: false,
-            };
-            (s, data)
-        }
+    if command == "preview" {
+        eprintln!("以下为内置样例，不是真实会话数据。");
+        let result = codex_ccline::demo(&cfg, width, preview_agents)?;
+        return print_render(result, json, plain);
+    }
+    let (snapshot, local, children) = match command.as_str() {
         "render" => {
             let source = snapshot_path.ok_or("render 需要 --snapshot FILE")?;
             let text = std::fs::read_to_string(&source)
@@ -162,6 +184,7 @@ fn run() -> Result<()> {
                 let data = runtime.read(&s, &cfg)?;
                 if (!cfg.uses("duration") || data.started.is_some())
                     && (!cfg.uses("git") || data.git.is_some())
+                    && (!cfg.subagents_enabled() || data.children.is_some())
                 {
                     break data;
                 }
@@ -170,11 +193,34 @@ fn run() -> Result<()> {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             };
-            (s, data)
+            let mut children = Vec::new();
+            if let Some(Ok(tasks)) = &data.children {
+                for child in tasks {
+                    if !child.visible(cfg.subagent.as_ref().is_some_and(|s| s.show_completed)) {
+                        continue;
+                    }
+                    children.push(render::ChildView {
+                        snapshot: child.snapshot.clone(),
+                        local: runtime.child_local(child, &cfg)?,
+                    });
+                }
+            }
+            (s, data, children)
         }
         _ => return Err(format!("未知命令 {command}；使用 --help")),
     };
-    let result = render::render(&snapshot, &cfg, &local, now, Path::new(&home))?;
+    let result = render::render_all(
+        &snapshot,
+        &cfg,
+        &local,
+        &children,
+        now,
+        Path::new(&home),
+        None,
+    )?;
+    print_render(result, json, plain)
+}
+fn print_render(result: render::Rendered, json: bool, plain: bool) -> Result<()> {
     for message in &result.diagnostics {
         eprintln!("codex-ccline: {message}");
     }

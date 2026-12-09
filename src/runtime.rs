@@ -21,15 +21,20 @@ pub struct LocalData {
     pub started: Option<Result<Option<i64>>>,
     pub git: Option<Result<Option<GitInfo>>>,
     pub refreshing: bool,
+    pub children: Option<Result<Vec<crate::subagents::Child>>>,
+    pub update: Option<Result<crate::updates::Release>>,
+    pub task: Option<crate::subagents::Child>,
 }
 
 enum Job {
     Session(String),
-    Git(String),
+    Git(String, u64),
+    Children(String, bool),
 }
 enum Update {
     Session(String, Result<Option<i64>>),
     Git(String, Result<Option<GitInfo>>),
+    Children(String, Result<Vec<crate::subagents::Child>>),
 }
 struct SessionEntry {
     value: Option<Result<Option<i64>>>,
@@ -41,29 +46,44 @@ struct GitEntry {
     pending: bool,
     updated: Option<Instant>,
 }
+struct ChildrenEntry {
+    value: Option<Result<Vec<crate::subagents::Child>>>,
+    pending: bool,
+    updated: Option<Instant>,
+}
 pub struct Runtime {
     jobs: SyncSender<Job>,
     updates: Receiver<Update>,
     sessions: HashMap<String, SessionEntry>,
     git: HashMap<String, GitEntry>,
+    children: HashMap<String, ChildrenEntry>,
+    monitor: Option<crate::updates::Monitor>,
+    codex_home: PathBuf,
 }
 
 impl Runtime {
     pub fn new(codex_home: PathBuf) -> Result<Self> {
         let (jobs, requests) = mpsc::sync_channel(32);
         let (sender, updates) = mpsc::channel();
+        let worker_home = codex_home.clone();
         std::thread::Builder::new()
             .name("ccline-local-data".into())
             .spawn(move || {
+                let codex_home = worker_home;
+                let mut reader = crate::subagents::Reader::default();
                 for job in requests {
                     let result = match job {
                         Job::Session(id) => {
                             let value = session_start(&codex_home, &id);
                             Update::Session(id, value)
                         }
-                        Job::Git(cwd) => {
-                            let value = git_status(Path::new(&cwd));
+                        Job::Git(cwd, timeout) => {
+                            let value = git_status_with_timeout(Path::new(&cwd), timeout);
                             Update::Git(cwd, value)
+                        }
+                        Job::Children(parent, telemetry) => {
+                            let value = reader.read(&codex_home, &parent, telemetry);
+                            Update::Children(parent, value)
                         }
                     };
                     if sender.send(result).is_err() {
@@ -77,6 +97,9 @@ impl Runtime {
             updates,
             sessions: HashMap::new(),
             git: HashMap::new(),
+            children: HashMap::new(),
+            monitor: None,
+            codex_home,
         })
     }
 
@@ -88,6 +111,16 @@ impl Runtime {
                         entry.value = Some(value);
                         entry.pending = false;
                     }
+                }
+                Update::Children(id, value) => {
+                    self.children.insert(
+                        id,
+                        ChildrenEntry {
+                            value: Some(value),
+                            pending: false,
+                            updated: Some(Instant::now()),
+                        },
+                    );
                 }
                 Update::Git(cwd, value) => {
                     self.git.insert(
@@ -153,8 +186,73 @@ impl Runtime {
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(cfg.git.cache_ms))
             {
                 self.jobs
-                    .try_send(Job::Git(cwd.clone()))
+                    .try_send(Job::Git(cwd.clone(), cfg.git.timeout_ms))
                     .map_err(|e| format!("无法排队读取 Git: {e}"))?;
+                e.pending = true;
+            }
+            data.git = e.value.clone();
+            data.refreshing = e.pending;
+        }
+        if cfg.update.check {
+            if self.monitor.is_none() {
+                self.monitor = Some(crate::updates::Monitor::new(
+                    self.codex_home.join("codex-ccline/update-cache.json"),
+                )?);
+            }
+            let monitor = self.monitor.as_mut().ok_or("更新服务缺失")?;
+            monitor.poll(cfg.update.interval_hours)?;
+            data.update = monitor.value.clone();
+        }
+        if let Some(sub) = cfg.subagent.as_ref().filter(|s| s.enabled) {
+            let id = &state.thread.id;
+            let entry = self.children.entry(id.clone()).or_insert(ChildrenEntry {
+                value: None,
+                pending: false,
+                updated: None,
+            });
+            if !entry.pending
+                && !matches!(entry.value, Some(Err(_)))
+                && entry
+                    .updated
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(sub.refresh_ms))
+            {
+                self.jobs
+                    .try_send(Job::Children(
+                        id.clone(),
+                        cfg.subagent_uses("context") || cfg.subagent_uses("cache"),
+                    ))
+                    .map_err(|e| format!("子代理读取无法排队: {e}"))?;
+                entry.pending = true;
+            }
+            data.children = entry.value.clone();
+        }
+        Ok(data)
+    }
+    pub fn child_local(
+        &mut self,
+        child: &crate::subagents::Child,
+        cfg: &Config,
+    ) -> Result<LocalData> {
+        let mut data = LocalData {
+            started: Some(Ok(Some(child.created))),
+            task: Some(child.clone()),
+            ..LocalData::default()
+        };
+        if cfg.subagent_uses("git") {
+            let cwd = &child.snapshot.thread.workspace.cwd;
+            let e = self.git.entry(cwd.clone()).or_insert(GitEntry {
+                value: None,
+                pending: false,
+                updated: None,
+            });
+            if !e.pending
+                && !matches!(e.value, Some(Err(_)))
+                && e.updated
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(cfg.git.cache_ms))
+            {
+                self.jobs
+                    .try_send(Job::Git(cwd.clone(), cfg.git.timeout_ms))
+                    .map_err(|e| e.to_string())?;
                 e.pending = true;
             }
             data.git = e.value.clone();
@@ -281,6 +379,9 @@ fn database_start(database: &Path, id: &str) -> Result<Option<i64>> {
 }
 
 pub fn git_status(cwd: &Path) -> Result<Option<GitInfo>> {
+    git_status_with_timeout(cwd, 2000)
+}
+pub fn git_status_with_timeout(cwd: &Path, timeout_ms: u64) -> Result<Option<GitInfo>> {
     if !cwd.is_dir() {
         return Err(format!("工作目录不存在: {}", cwd.display()));
     }
@@ -334,12 +435,14 @@ pub fn git_status(cwd: &Path) -> Result<Option<GitInfo>> {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
-        if start.elapsed() > Duration::from_millis(750) {
+        if start.elapsed() > Duration::from_millis(timeout_ms) {
             child
                 .kill()
                 .map_err(|e| format!("Git 超时且无法停止: {e}"))?;
             child.wait().map_err(|e| e.to_string())?;
-            return Err("Git 查询超过 750ms，已停止；请移除 git 字段或检查仓库，重启后再试".into());
+            return Err(format!(
+                "Git 查询超过 {timeout_ms}ms，已停止；可调整 git.timeout_ms 后重启"
+            ));
         }
         std::thread::sleep(Duration::from_millis(5));
     };

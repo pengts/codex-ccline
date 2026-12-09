@@ -2,7 +2,7 @@ This package reuses parts of CCometixLine 2.0.1 by Haleclipse and contributors,
 which is declared MIT-licensed in its Cargo.toml:
 https://github.com/Haleclipse/CCometixLine/tree/v2.0.1
 
-Reused code: src/style/{color,glyphs,piece}.rs, src/render/{span,width}.rs,
+Reused code: src/style/{color,glyphs,piece,palette,skin}.rs, src/render/{span,width,ansi}.rs,
 src/widgets/{mod,template}.rs, and the Reading type in src/metrics.rs.
 Template validation and the integration surrounding these components are
 adapted for Codex. This is an independent project, not an official release

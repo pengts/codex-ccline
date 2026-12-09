@@ -90,6 +90,10 @@ pub fn spec(name: &str) -> Option<Spec> {
             IconKey::Cache,
             4,
         ),
+        "task.label" | "task.name" => (&["name"], "{name}", IconKey::Agent, 6),
+        "task.status" => (&["status"], "{status}", IconKey::Agent, 3),
+        "task.elapsed" => (&["elapsed"], "{elapsed}", IconKey::Duration, 5),
+        "update" => (&["version"], "{version}", IconKey::Update, 3),
         _ => return None,
     };
     Some(Spec {
@@ -114,6 +118,46 @@ pub fn read(
 ) -> Result<Reading> {
     let t = &s.thread;
     Ok(match item.metric.as_str() {
+        "task.label" | "task.name" => {
+            Reading::default().set("name", &local.task.as_ref().ok_or("没有子代理数据")?.label)
+        }
+        "task.status" => {
+            let task = local.task.as_ref().ok_or("没有子代理数据")?;
+            if let Some(error) = &task.error {
+                return Err(error.clone());
+            }
+            let label = match task.status.as_str() {
+                "running" => "运行中",
+                "starting" => "启动中",
+                "completed" => "已完成",
+                "interrupted" => "已中断",
+                "failed" => "失败",
+                "closed" => "已关闭",
+                _ => "状态未知",
+            };
+            Reading::default().set("status", label)
+        }
+        "task.elapsed" => {
+            let task = local.task.as_ref().ok_or("没有子代理数据")?;
+            let start = task.started.ok_or("尚未提供子代理回合开始时间")?;
+            let end = task.completed.unwrap_or(now);
+            if end < start {
+                return Err("子代理回合时间倒置".into());
+            }
+            Reading::default().set("elapsed", duration(end - start))
+        }
+        "update" => {
+            let value = local
+                .update
+                .as_ref()
+                .ok_or("更新检查读取中")?
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            Reading::default().set(
+                "version",
+                crate::updates::display(value)?.unwrap_or_default(),
+            )
+        }
         "model" => {
             let mut r = Reading::default().set("name", &t.model.display_name);
             if let Some(e) = &t.model.reasoning_level {
@@ -223,6 +267,9 @@ pub fn read(
             }
         }
         "context" => {
+            if let Some(error) = local.task.as_ref().and_then(|t| t.error.as_ref()) {
+                return Err(error.clone());
+            }
             let c = &t.usage.context;
             let pct = c.used_percentage.ok_or("Codex 尚未提供上下文百分比")?;
             let tokens = c.used_tokens.ok_or("Codex 尚未提供当前上下文 token 数")?;
@@ -258,5 +305,15 @@ pub fn compact(n: u64) -> String {
         format!("{:.1}k", n as f64 / 1000.0)
     } else {
         format!("{:.1}M", n as f64 / 1_000_000.0)
+    }
+}
+
+fn duration(seconds: i64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3600 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{}h{:02}m", seconds / 3600, seconds % 3600 / 60)
     }
 }
