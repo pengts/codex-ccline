@@ -1,0 +1,311 @@
+# codex-ccline
+
+基于 [CCometixLine 2.0.1](https://github.com/Haleclipse/CCometixLine/tree/v2.0.1) 的轻量 Codex CLI 原生状态栏，用 Rust 实现。
+
+在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量和累计缓存命中率。通过 Codex 的实验性 MCP 状态栏接口接入，保留终端背景和简洁的单行布局。
+
+[快速开始](#快速开始) · [配置](#配置) · [指标口径](#指标口径) · [常见问题](#常见问题) · [参与开发](CONTRIBUTING.md)
+
+## 展示效果
+
+以下是默认配置的内置样例，不是真实会话数据；实际终端中各字段带有颜色：
+
+```text
+◆ gpt-5.3-codex · high | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中
+```
+
+- 使用 ccline 的文本模板、Unicode 仪表和颜色组件。
+- 字段可增删、排序，可调整图标、颜色、分隔符和上下文仪表样式。
+- 一个常驻 Rust 进程处理状态栏请求，刷新时不重新启动渲染程序。
+- Git 查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
+- 状态栏服务不发起网络请求，不依赖 Node.js、tmux 或修改版 Codex。
+- 缺失数据和读取错误会明确显示，不用虚假的零值代替。
+
+## 当前状态与兼容性
+
+当前版本为 **0.1.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+
+| 项目 | 要求或验证情况 |
+| --- | --- |
+| Codex CLI | 要求 0.171.0 或更高，需支持实验性 **Custom status line**；实际终端接入已验证 0.172.0 |
+| 操作系统 | 已在 macOS Apple Silicon 上构建和测试；其他系统尚未验证 |
+| Rust | 仅源码构建需要；`Cargo.toml` 声明最低 1.88，实际构建使用 1.100.1，建议使用当前 stable |
+| 系统编译工具 | 源码构建需要可用的本机链接器；macOS 通常使用 Xcode Command Line Tools |
+| Git | 启用 `git` 字段时，`git` 必须在 Codex 服务进程的 `PATH` 中 |
+| SQLite CLI | 启用 `duration` 且 Codex 使用 `state_5.sqlite` 时，需要支持 `-json` 的 `sqlite3` |
+| 字体 | 默认 `unicode` 无需 Nerd Font；选择 `nerd` 时需要相应字体 |
+| Python | 仅集成测试需要 Python 3.11+；运行状态栏不需要 |
+
+状态栏接口仍是 Codex 的实验性功能。本项目没有修改 Codex 二进制，但接口和本地会话存储格式的变化可能需要适配。接口来源见 [Codex 0.172.0 官方示例](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)。
+
+当前配置支持 ccline 的一个明确子集：`cometix` 预设、`terminal` 配色、`plain` 皮肤及一个左侧字段组。暂不支持交互式配置界面、右侧字段组、多行配置、其他皮肤、子代理独立行和自动更新检查。
+
+## 快速开始
+
+### 1. 构建并预览
+
+```sh
+git clone https://github.com/pengts/codex-ccline.git
+cd codex-ccline
+cargo build --release --locked
+
+./target/release/codex-ccline check --config ./config.toml
+./target/release/codex-ccline preview --config ./config.toml
+```
+
+`preview` 使用固定的演示数据，不读取真实会话。可以先编辑仓库中的 [config.toml](config.toml)，再预览布局。
+
+### 2. 安装并启用
+
+```sh
+./target/release/codex-ccline install --config ./config.toml --activate
+```
+
+这条命令会：
+
+1. 将程序和显示配置放入 `<Codex home>/codex-ccline/`。
+2. 在 `<Codex home>/config.toml` 注册 `mcp_servers.codex-ccline`。
+3. 启用 `features.tui_extensions_statusline`，并将当前状态栏切换为本项目。
+
+`--activate` 会改变已有的状态栏选择。若只想安装和注册、稍后手动切换，省略它即可。
+
+如果配置已显式设置 `tui_extensions_statusline = false`，安装器会报错停止。请先在 Codex 的 `/experimental` 中启用 **Custom status line**，然后重新安装。
+
+### 3. 重启 Codex CLI
+
+在 `/statusline` 中打开 **Choose a status line provider**，确认选中 **Codex CCometixLine**。新会话尚未产生统计数据时，部分字段显示“未提供”是正常状态。
+
+### 使用自定义 Codex home 或 TCodex
+
+目录选择优先级为：`--codex-home` → `CODEX_HOME` 环境变量 → `~/.codex`。
+
+例如，TCodex 使用 `~/.tcodex` 时：
+
+```sh
+./target/release/codex-ccline install \
+  --codex-home "$HOME/.tcodex" \
+  --config ./config.toml \
+  --activate
+```
+
+请使用实际运行 Codex 的数据目录。连接远程 app-server 时，应在 **app-server 所在机器**上安装；程序路径、Git 和会话记录都需要在该机器上可访问。
+
+## 配置
+
+安装后的显示配置默认位于：
+
+```text
+~/.codex/codex-ccline/config.toml
+```
+
+使用自定义 Codex home 时，对应文件为 `<Codex home>/codex-ccline/config.toml`。这是本项目的显示配置，与上一级 Codex 全局 `config.toml` 分开。
+
+从仓库中的[完整配置](config.toml)开始修改。顶层字段和配置表是必需的，下面只展示可替换的布局部分：
+
+```toml
+[[line]]
+left = [
+    "model",
+    { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
+    "session_name",
+    "duration",
+    "git",
+    { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
+    "cache",
+]
+right = []
+```
+
+删除某个条目即可停用该字段，移动条目即可调整顺序。一个非空 `left` 最多包含 12 个条目。
+
+修改后检查并预览：
+
+```sh
+"$HOME/.codex/codex-ccline/codex-ccline" check
+"$HOME/.codex/codex-ccline/codex-ccline" preview
+```
+
+自定义目录请为命令添加 `--codex-home`，或直接用 `--config` 指向显示配置。**修改配置后需要重启 Codex**，服务启动时才会重新加载配置。
+
+### 外观与缓存选项
+
+| 配置 | 支持的值或含义 |
+| --- | --- |
+| `glyphs` | `unicode`、`ascii`、`nerd` |
+| `color_depth` | `auto`、`16`、`256`、`truecolor`、`none`；`auto` 在存在 `NO_COLOR` 时关闭颜色，否则保留配置色彩，由宿主绘制 |
+| `separator` | 非空分隔符，两侧空格数需相同且为 0–8；例如 `" \| "` |
+| `git.cache_ms` | 250–60000 毫秒，默认 2000 |
+| `update.check` | 当前必须为 `false`，没有自动更新源 |
+| `update.interval_hours` | 必须大于 0；当前不执行更新检查，因此不会触发定时任务 |
+
+以下选项目前固定：`version = 2`、`preset = "cometix"`、`palette = "terminal"`、`skin = "plain"`、`fill = "solid"`、`powerline.join/end = "flat"`、`layout.width/padding = "auto"`、`layout.reserve = 0`、`right = []`。
+
+窗口宽度和最终折行、裁剪由 Codex 决定。窄窗口可能显示省略号；当前尚未实现 ccline 的字段优先级压缩。配置未知字段或未支持的选项会报错，不会默默忽略。
+
+### 单个字段选项
+
+| 选项 | 说明 |
+| --- | --- |
+| `metric` | 下方指标表中的名称 |
+| `icon` | 自定义图标；空字符串隐藏图标 |
+| `icon_color` | 仅图标颜色 |
+| `color`、`fg` | 文本基础颜色，`fg` 优先；次要文本和告警仍可能使用各自颜色 |
+| `widget` | `text`；`context` 和 `cache` 还支持 `bar`、`gauge` |
+| `bar` | 条形图使用的字形：`blocks`、`eighths`、`shapes`、`dots`、`braille`、`ascii` |
+| `cells` | 条形图长度，1–40，默认 10 |
+| `format` | 文本模板；`{field}` 插值，`[ ... ]` 表示可选内容 |
+| `levels` | 递增的 0–100 阈值和 `good`、`warn`、`crit`，例如 `[[50, "warn"], [80, "crit"]]` |
+| `coloring` | `steps` 或 `gradient`，用于仪表组件 |
+| `options.style` | 仅 `dir` 支持：`name`、`parent`、`full`、`tilde`、`short` |
+
+颜色接受 ANSI 名称，如 `bright_yellow`，以及 `#rrggbb`、`#rgb`、`256:n`、`16:n`。Codex 原生接口的颜色表达与终端 ANSI 不完全相同：亮色采用基础色加粗，部分颜色转换为 RGB，因此预览与不同终端主题下的最终颜色可能略有差异。
+
+`gauge` 是一个随比例变化的字符，字形由 `glyphs` 决定；`bar = "eighths"` 控制的是 `widget = "bar"` 的八分之一格精度，不会把 `gauge` 扩展成多格进度条。
+
+## 指标口径
+
+| 指标 | 显示内容 | 模板字段 |
+| --- | --- | --- |
+| `model` | 模型名称和推理等级 | `name`、`effort` |
+| `dir` | 工作目录；`parent` 显示最后两级目录 | `path`、`name` |
+| `session_name` | 当前会话名称；没有名称时显示“未命名” | `name` |
+| `duration` | 当前时间减去会话创建时间，包含空闲和恢复会话之前的时间 | `elapsed` |
+| `git` | 分支、工作区状态、ahead/behind；`*` 表示有改动 | `branch`、`status`、`ahead`、`behind` |
+| `context` | Codex 报告的当前上下文占用百分比与 token 数 | `pct`、`tokens`、`window` |
+| `cache` | 当前会话累计输入 token 的缓存命中率 | `hit`、`read`、`input` |
+
+缓存命中率计算方式为：
+
+```text
+累计缓存命中率 = cache_read_input_tokens / total_input_tokens × 100%
+```
+
+它不是缓存剩余有效时间，也不是仅最近一次请求的命中率。`context.tokens` 使用 Codex 的当前上下文 `used_tokens`，不以累计输入/输出 token 替代。
+
+### 会话时长的数据来源
+
+- Codex home 中存在 `state_5.sqlite`：通过 `sqlite3 -readonly` 按精确会话 ID 读取 `threads.created_at`。
+- 不存在该数据库：在 `sessions` 和 `archived_sessions` 中按精确 ID 寻找 rollout，只读取首条 `session_meta`。
+- 成功读取后按会话缓存。初次查找尚无记录时显示“未记录”，观察到会话状态变化后再次查询。
+- 数据库或记录损坏、重复记录、格式错误会显示错误，不会改用另一来源掩盖失败，也不会从会话 ID 猜测时间。
+
+该读取方式依赖 Codex 的本地存储结构。只需要模型、Git、上下文等信息时，可以从布局中移除 `duration`，避免读取本地会话记录。
+
+## 运行开销
+
+2026-12-09 在一台 macOS Apple Silicon 机器上的 release 构建短时测试：
+
+| 测量项 | 结果 |
+| --- | --- |
+| 可执行文件大小 | 约 1 MB |
+| 单个状态栏服务 RSS | 约 2.9 MiB |
+| 500 次缓存刷新往返中位数 / P95 | 约 0.10 ms / 0.14 ms |
+| 4 个并行服务合计 RSS | 约 11.5 MiB |
+
+500 次刷新测试使用样例快照、临时 Git 仓库和已缓存的本地数据；四进程测试持续 6 秒，每秒读取状态栏，Git 缓存周期为 2 秒。数字不包含 Codex 绘制开销，服务 RSS 不包含临时 `git` / `sqlite3` 子进程，也不代表大型仓库或长期运行的表现。
+
+可以使用下方的 `tests/integration.py --benchmark` 在自己的环境测量单进程结果。缓存命中时不重新查找会话；Git 缓存过期时后台刷新，状态栏会标注刷新中。没有后台网络轮询。
+
+## 命令
+
+以下以 `codex-ccline` 代表构建出的 `./target/release/codex-ccline`，或安装目录中的完整程序路径。安装器不会把该目录自动加入 `PATH`。
+
+| 命令 | 用途 |
+| --- | --- |
+| `preview` | 用内置样例预览；支持 `--plain` 或 `--json` |
+| `check` | 检查显示配置；错误时退出码非零 |
+| `render --snapshot FILE` | 读取一个 Codex `StatuslineState` JSON，结合本地数据渲染一次 |
+| `serve` | 通过标准输入/输出运行 MCP 服务，由 Codex 调用 |
+| `install` | 复制程序、写入显示配置并注册 MCP 服务 |
+| `install --activate` | 安装并启用、选择本状态栏 |
+| `uninstall` | 移除 MCP 注册；当前选中本项目时切回默认状态栏 |
+| `--help`、`--version` | 查看帮助或版本 |
+
+`--config FILE` 指定本项目的显示配置，`--codex-home DIR` 指定 Codex 数据目录，两者含义不同。缺失的显式配置路径会报错。`serve` 没有请求时会等待，这是正常行为。
+
+## 更新与卸载
+
+在源码目录更新并重新安装：
+
+```sh
+git pull --ff-only
+cargo build --release --locked
+./target/release/codex-ccline install
+```
+
+不传 `--config` 时会保留已安装的显示配置；不传 `--activate` 时会保留当前状态栏选择。自定义 Codex home 仍需传入同一个 `--codex-home`。重启 Codex 后使用新版本。
+
+卸载默认目录中的注册：
+
+```sh
+"$HOME/.codex/codex-ccline/codex-ccline" uninstall
+```
+
+TCodex 示例：
+
+```sh
+"$HOME/.tcodex/codex-ccline/codex-ccline" uninstall --codex-home "$HOME/.tcodex"
+```
+
+卸载会保留程序和显示配置，方便重新启用；不会恢复之前的第三方 provider，也不会关闭共享的实验性功能开关。重启 Codex 后，如不再需要，可以手动删除 `<Codex home>/codex-ccline/` 目录。
+
+## 常见问题
+
+| 现象 | 处理方式 |
+| --- | --- |
+| `/statusline` 找不到本项目 | 确认 Codex 版本、安装使用的 Codex home 和服务所在机器一致；启用 **Custom status line** 并重启 |
+| `duration: 未记录` | 当前会话尚无可读取的起始记录；不推测时长，会话状态变化后再查询 |
+| `context: 未提供` / `cache: 未提供` | Codex 尚未提供相应统计；输入 token 为零时缓存比例也未定义 |
+| 字段显示“错误” | 查看 MCP stderr 中的具体原因，或使用实际快照运行 `render`；修复后重启服务，失败结果不会被自动重试掩盖 |
+| `git: 错误` | 确认 Codex 的 `PATH` 中有 Git、目录有效；查询超过 750 ms 会停止并报告错误 |
+| `duration: 错误` | 检查 `sqlite3` 和会话数据库/记录格式；数据库错误不会转而使用 rollout 时间 |
+| 配置修改后没有变化 | 先执行 `check`，然后重启 Codex；配置不热加载 |
+| 状态栏没有颜色 | 检查 `color_depth` 和 `NO_COLOR`；默认尊重 `NO_COLOR`，宿主主题也影响最终颜色 |
+| 右侧字段看不到或出现省略号 | 0.1.0 要求 `right=[]`；终端太窄时请减少左侧字段或加宽窗口 |
+
+## 开发与测试
+
+在仓库根目录执行：
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo build --release --locked
+python3 tests/integration.py
+```
+
+集成测试需要 Python 3.11+、Git 和 `sqlite3`，使用临时 Codex home 和临时 Git 仓库，覆盖安装/卸载、MCP 发现与读取、会话隔离、缓存、数据缺失和错误展示。当前集成测试及其进程管理方式已在 macOS 验证。
+
+测量缓存刷新延迟、RSS 和短时空闲 CPU 时间：
+
+```sh
+python3 tests/integration.py --benchmark
+```
+
+基准测量使用 POSIX `ps`，不是 Windows 测试。指定另一份已构建二进制时可添加 `--binary /absolute/path/to/codex-ccline`。
+
+主要目录：
+
+```text
+src/
+  config.rs       配置解析及支持范围
+  snapshot.rs     Codex 会话快照
+  metrics.rs      指标与显示口径
+  runtime.rs      Git、会话起始时间和缓存
+  mcp.rs          原生状态栏 MCP 服务
+  install.rs      安装、注册及卸载
+  render/         Codex UI 输出与终端预览
+  style/          颜色、图标和文本片段
+  widgets/        ccline 仪表与模板组件
+examples/         样例快照
+tests/            进程级集成测试
+```
+
+问题反馈和贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 致谢与许可证
+
+项目复用了 [Haleclipse/CCometixLine](https://github.com/Haleclipse/CCometixLine) 2.0.1 的部分渲染、颜色、图标、仪表、模板及 `Reading` 数据结构，并针对 Codex 的数据和 UI 接口进行了适配。具体范围见 [NOTICE](NOTICE)。
+
+这是独立项目，不是 CCometixLine 或 OpenAI 的官方版本。代码采用 [MIT License](LICENSE)。

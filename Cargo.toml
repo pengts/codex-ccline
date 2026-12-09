@@ -5,6 +5,11 @@ edition = "2024"
 rust-version = "1.88"
 description = "CCometixLine-style native Codex CLI statusline"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/pengts/codex-ccline"
+homepage = "https://github.com/pengts/codex-ccline"
+keywords = ["codex", "statusline", "terminal", "ccometixline"]
+categories = ["command-line-utilities", "development-tools"]
 publish = false
 
 [dependencies]
