@@ -1,0 +1,262 @@
+//! Reading is adapted from CCometixLine 2.0.1 (MIT); Codex metrics are separate.
+use crate::Result;
+use crate::config::ItemConfig;
+use crate::runtime::LocalData;
+use crate::snapshot::Snapshot;
+use crate::style::{Color, IconKey, Role, Severity};
+use crate::widgets::WidgetKind;
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub text: String,
+    pub role: Option<Role>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub fields: Vec<(&'static str, Field)>,
+    pub ratio: Option<f64>,
+    pub elapsed: Option<f64>,
+    pub series: Option<Vec<f64>>,
+    pub severity: Option<Severity>,
+    pub link: Option<String>,
+}
+impl Reading {
+    pub fn set(self, name: &'static str, text: impl Into<String>) -> Self {
+        self.set_with(name, text, None)
+    }
+    pub fn set_role(self, name: &'static str, text: impl Into<String>, role: Role) -> Self {
+        self.set_with(name, text, Some(role))
+    }
+    fn set_with(mut self, name: &'static str, text: impl Into<String>, role: Option<Role>) -> Self {
+        let text = text.into();
+        if !text.is_empty() {
+            self.fields.retain(|(n, _)| *n != name);
+            self.fields.push((name, Field { text, role }));
+        }
+        self
+    }
+    pub fn get(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|(n, _)| *n == name).map(|(_, f)| f)
+    }
+    pub fn ratio(mut self, ratio: f64) -> Self {
+        self.ratio = Some(ratio);
+        self
+    }
+    pub fn severity(mut self, severity: Severity) -> Self {
+        self.severity = Some(severity);
+        self
+    }
+    pub fn link(mut self, link: Option<String>) -> Self {
+        self.link = link;
+        self
+    }
+}
+pub const LEVELS: &[(f64, Severity)] = &[(50.0, Severity::Warn), (80.0, Severity::Crit)];
+
+pub struct Spec {
+    pub fields: &'static [&'static str],
+    pub template: &'static str,
+    pub icon: IconKey,
+    pub color: Color,
+    pub widget: WidgetKind,
+}
+pub fn spec(name: &str) -> Option<Spec> {
+    let (fields, template, icon, color): (&[&str], _, _, _) = match name {
+        "model" => (
+            &["name", "effort"],
+            "{name}[ · {effort}]",
+            IconKey::Model,
+            14,
+        ),
+        "dir" => (&["path", "name"], "{path}", IconKey::Dir, 10),
+        "session_name" => (&["name"], "{name}", IconKey::SessionName, 2),
+        "duration" => (&["elapsed"], "{elapsed}", IconKey::Duration, 5),
+        "git" => (
+            &["branch", "status", "ahead", "behind"],
+            "{branch}[ {status}][ {ahead}][ {behind}]",
+            IconKey::Git,
+            12,
+        ),
+        "context" => (
+            &["pct", "tokens", "window"],
+            "{pct}%[ · {tokens} tokens]",
+            IconKey::Context,
+            13,
+        ),
+        "cache" => (
+            &["hit", "read", "input"],
+            "{hit}% 累计命中",
+            IconKey::Cache,
+            4,
+        ),
+        _ => return None,
+    };
+    Some(Spec {
+        fields,
+        template,
+        icon,
+        color: Color::Ansi16(color),
+        widget: if name == "context" {
+            WidgetKind::Gauge
+        } else {
+            WidgetKind::Text
+        },
+    })
+}
+
+pub fn read(
+    item: &ItemConfig,
+    s: &Snapshot,
+    local: &LocalData,
+    now: i64,
+    home: &Path,
+) -> Result<Reading> {
+    let t = &s.thread;
+    Ok(match item.metric.as_str() {
+        "model" => {
+            let mut r = Reading::default().set("name", &t.model.display_name);
+            if let Some(e) = &t.model.reasoning_level {
+                r = r.set_role("effort", e, Role::Muted);
+            }
+            r
+        }
+        "dir" => {
+            let path = &t.workspace.cwd;
+            let parts: Vec<_> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+            let name = parts.last().copied().unwrap_or("/");
+            let tilde = || match Path::new(path).strip_prefix(home) {
+                Ok(p) if p.as_os_str().is_empty() => "~".into(),
+                Ok(p) => format!("~/{}", p.display()),
+                Err(_) => path.clone(),
+            };
+            let shown = match item
+                .options
+                .as_ref()
+                .map(|o| o.style.as_str())
+                .unwrap_or("name")
+            {
+                "name" => name.to_string(),
+                "parent" => parts[parts.len().saturating_sub(2)..].join("/"),
+                "full" => path.clone(),
+                "tilde" => tilde(),
+                "short" => {
+                    let p = tilde();
+                    let parts: Vec<_> = p.split('/').collect();
+                    parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            if i + 1 == parts.len() || *s == "~" {
+                                s.to_string()
+                            } else {
+                                s.chars().take(1).collect()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/")
+                }
+                other => return Err(format!("dir.style 不支持 {other}")),
+            };
+            Reading::default().set("path", shown).set("name", name)
+        }
+        "session_name" => Reading::default().set(
+            "name",
+            t.name
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("未命名"),
+        ),
+        "duration" => {
+            let start = local
+                .started
+                .as_ref()
+                .ok_or("会话时长读取中")?
+                .as_ref()
+                .map_err(|e| e.clone())?
+                .as_ref()
+                .ok_or("会话尚无开始记录，未推测时长")?;
+            if *start > now {
+                return Err("会话开始时间晚于当前时间".into());
+            }
+            let seconds = now - start;
+            let text = if seconds < 60 {
+                format!("{seconds}s")
+            } else if seconds < 3600 {
+                format!("{}m", seconds / 60)
+            } else {
+                format!("{}h{:02}m", seconds / 3600, seconds % 3600 / 60)
+            };
+            Reading::default().set("elapsed", text)
+        }
+        "git" => {
+            let info = local
+                .git
+                .as_ref()
+                .ok_or("Git 状态读取中")?
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            match info {
+                None => Reading::default().set("branch", "非 Git 目录"),
+                Some(g) => {
+                    let mut r = Reading::default().set("branch", &g.branch).set(
+                        "status",
+                        if g.conflicts > 0 {
+                            "冲突"
+                        } else if g.changed > 0 {
+                            "*"
+                        } else {
+                            "clean"
+                        },
+                    );
+                    if g.ahead > 0 {
+                        r = r.set("ahead", format!("↑{}", g.ahead));
+                    }
+                    if g.behind > 0 {
+                        r = r.set("behind", format!("↓{}", g.behind));
+                    }
+                    if local.refreshing {
+                        r = r.set("status", "刷新中");
+                    }
+                    r
+                }
+            }
+        }
+        "context" => {
+            let c = &t.usage.context;
+            let pct = c.used_percentage.ok_or("Codex 尚未提供上下文百分比")?;
+            let tokens = c.used_tokens.ok_or("Codex 尚未提供当前上下文 token 数")?;
+            let mut r = Reading::default()
+                .set("pct", format!("{pct:.0}"))
+                .set("tokens", compact(tokens))
+                .ratio(pct / 100.0);
+            if let Some(size) = c.context_window_size {
+                r = r.set("window", compact(size));
+            }
+            r
+        }
+        "cache" => {
+            let totals = t.usage.total.as_ref().ok_or("Codex 尚未提供缓存统计")?;
+            if totals.total_input_tokens == 0 {
+                return Err("尚无输入 token，缓存命中率未定义".into());
+            }
+            let hit = totals.cache_read_input_tokens as f64 / totals.total_input_tokens as f64;
+            Reading::default()
+                .set("hit", format!("{:.0}", hit * 100.0))
+                .set("read", compact(totals.cache_read_input_tokens))
+                .set("input", compact(totals.total_input_tokens))
+                .ratio(hit)
+        }
+        name => return Err(format!("不支持指标 {name}")),
+    })
+}
+
+pub fn compact(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else if n < 1_000_000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    }
+}

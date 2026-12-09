@@ -1,0 +1,16 @@
+{
+  "app": {"cli_version":"0.172.0","display_mode":"standard"},
+  "account": {"rate_limits":[]},
+  "config": {"statusline_items":[]},
+  "thread": {
+    "id":"019af75b-a000-7000-8000-000000000001",
+    "name":"状态栏移植",
+    "agent":{"state":"working"},
+    "model":{"display_name":"gpt-5.3-codex","reasoning_level":"high","provider":"openai"},
+    "workspace":{"cwd":"/demo/projects/codex-ccline"},
+    "usage": {
+      "context":{"context_window_size":200000,"used_tokens":84000,"used_percentage":42},
+      "total":{"total_input_tokens":800000,"cache_read_input_tokens":704000,"cache_write_input_tokens":0,"other_input_tokens":96000,"output_tokens":12000}
+    }
+  }
+}

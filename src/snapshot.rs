@@ -1,0 +1,131 @@
+use crate::{Result, config::visible_text};
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::Path;
+
+#[derive(Debug, Deserialize)]
+pub struct Snapshot {
+    pub app: App,
+    pub thread: Thread,
+}
+#[derive(Debug, Deserialize)]
+pub struct App {
+    pub cli_version: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Thread {
+    pub id: String,
+    pub name: Option<String>,
+    pub agent: Agent,
+    pub model: Model,
+    pub workspace: Workspace,
+    pub usage: Usage,
+}
+#[derive(Debug, Deserialize)]
+pub struct Agent {
+    pub state: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Model {
+    pub display_name: String,
+    pub reasoning_level: Option<String>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Workspace {
+    pub cwd: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Usage {
+    pub context: Context,
+    pub total: Option<Total>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Context {
+    pub context_window_size: Option<u64>,
+    pub used_tokens: Option<u64>,
+    pub used_percentage: Option<f64>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Total {
+    pub total_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
+}
+
+impl Snapshot {
+    pub fn parse(value: Value) -> Result<Self> {
+        let state: Self =
+            serde_json::from_value(value).map_err(|e| format!("Codex 快照格式错误: {e}"))?;
+        let t = &state.thread;
+        for (s, label) in [
+            (&t.id, "thread.id"),
+            (&t.workspace.cwd, "thread.workspace.cwd"),
+            (&t.model.display_name, "thread.model.display_name"),
+        ] {
+            visible_text(s, label)?;
+            if s.is_empty() {
+                return Err(format!("{label} 不能为空"));
+            }
+        }
+        if t.id.contains(['/', '\\']) || t.id == "." || t.id == ".." {
+            return Err("thread.id 不能是文件路径".into());
+        }
+        if !Path::new(&t.workspace.cwd).is_absolute() {
+            return Err("thread.workspace.cwd 必须为绝对路径".into());
+        }
+        if let Some(name) = &t.name {
+            visible_text(name, "thread.name")?;
+        }
+        if let Some(reasoning) = &t.model.reasoning_level {
+            visible_text(reasoning, "thread.model.reasoning_level")?;
+        }
+        let context = &t.usage.context;
+        if context
+            .used_percentage
+            .is_some_and(|n| !n.is_finite() || !(0.0..=100.0).contains(&n))
+        {
+            return Err("context.used_percentage 必须为 0..100，未将异常值截断".into());
+        }
+        if context.context_window_size == Some(0) {
+            return Err("context.context_window_size 不能为 0".into());
+        }
+        if let Some(total) = &t.usage.total
+            && total.cache_read_input_tokens > total.total_input_tokens
+        {
+            return Err(
+                "cache_read_input_tokens 超过 total_input_tokens，无法计算缓存命中率".into(),
+            );
+        }
+        let version = state
+            .app
+            .cli_version
+            .split(['.', '-'])
+            .take(3)
+            .map(str::parse::<u32>)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| format!("无法识别 Codex 版本 {:?}", state.app.cli_version))?;
+        if version.len() != 3 || (version[0] == 0 && version[1] < 171) {
+            return Err("原生状态栏要求 Codex CLI 0.171.0 或更新版本".into());
+        }
+        Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn data() -> Value {
+        serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap()
+    }
+    #[test]
+    fn rejects_wrong_types_and_impossible_cache() {
+        let mut d = data();
+        d["thread"]["usage"]["total"]["cache_read_input_tokens"] = 999999999_u64.into();
+        assert!(Snapshot::parse(d).unwrap_err().contains("超过"));
+        let mut d = data();
+        d["thread"]["usage"]["context"]["used_percentage"] = "25".into();
+        assert!(Snapshot::parse(d).is_err());
+        let mut d = data();
+        d["thread"]["usage"]["context"]["used_percentage"] = 101.into();
+        assert!(Snapshot::parse(d).is_err());
+    }
+}
