@@ -32,7 +32,7 @@ impl Config {
             || self
                 .subagent
                 .as_ref()
-                .filter(|s| s.enabled)
+                .filter(|s| s.enabled && s.display == SubagentDisplay::Rows)
                 .is_some_and(|s| !s.right.is_empty());
         if v < semver::Version::new(0, 174, 0)
             && (right || matches!(self.skin, SkinKind::Pill | SkinKind::Powerline))
@@ -93,9 +93,19 @@ pub struct Subagent {
     pub refresh_ms: u64,
     #[serde(default)]
     pub show_completed: bool,
+    #[serde(default)]
+    pub display: SubagentDisplay,
     pub left: Vec<Item>,
     #[serde(default)]
     pub right: Vec<Item>,
+}
+
+#[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentDisplay {
+    #[default]
+    Rows,
+    Summary,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -308,7 +318,7 @@ impl Config {
     pub fn subagent_uses(&self, metric: &str) -> bool {
         self.subagent
             .as_ref()
-            .filter(|s| s.enabled)
+            .filter(|s| s.enabled && s.display == SubagentDisplay::Rows)
             .is_some_and(|s| {
                 s.left
                     .iter()

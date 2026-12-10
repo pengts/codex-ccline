@@ -21,12 +21,13 @@
 - Git 查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
 - 默认不发起网络请求；启用更新检查后仅访问本项目 GitHub Releases，不依赖 Node.js、tmux 或修改版 Codex。
 - 子代理按父会话精确绑定，根据回合记录区分运行、完成、失败和中断。
+- `watch` 在独立终端窗格中显示全部直属子代理，支持任务详情、最近活动、模型、上下文及回合耗时；底栏可切换为数量总览。
 - `edit` 提供终端交互配置和样例预览；支持 13 套配色与四种皮肤。
 - 缺失数据和读取错误会明确显示，不用虚假的零值代替。
 
 ## 当前状态与兼容性
 
-当前版本为 **0.2.3**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.3.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
@@ -163,6 +164,7 @@ right = []
 ```toml
 [subagent]
 enabled = true
+display = "rows"
 refresh_ms = 2000
 show_completed = false
 left = [
@@ -179,9 +181,58 @@ right = []
 
 空间不足时最后一行显示“另 N 个子代理”及名称；完整列表可在 Codex `/subagents` 中查看。尚未开始的任务显示“启动中”；`open` 父子关系本身不表示任务仍在运行。
 
+`display = "rows"` 保持每个子代理一行；旧配置未写 `display` 时也是此模式。`display = "summary"` 改为一行数量总览，统计所有直属子代理，包括已完成任务，不受 `show_completed` 过滤。总览同时区分启动、运行、完成、失败、中断、关闭及读取错误；零个任务明确显示 `子代理 0`。总览模式不查询子代理 Git，也不为分页会话读取上下文日志；legacy 仍需日志确定状态。保留的 `left` / `right` 配置仅用于 `rows` 模式。
+
 任务来源是 `state_5.sqlite.thread_spawn_edges` 的精确父子关系。分页会话从 `thread_history_1.sqlite.thread_turns` 读取最新回合；legacy 会话按元数据中的精确路径增量读取 rollout。只在配置 `context` / `cache` 时为分页子代理读取其 rollout，缺少相应记录则明确显示“未提供”。已损坏的数据保持错误，修复后重启；不会显示旧指标冒充正常结果。
 
 子代理上下文百分比遵循已核对的 Codex 0.172 口径：最后一条 `token_count` 的当前 token 数与窗口大小，扣除该版本规定的 12000-token 固定基线计算百分比。主会话仍直接使用官方快照中的百分比。压缩后没有新用量时显示未提供，不将累计 token 当作当前上下文。
+
+### 底栏总览与独立监控面板
+
+适合三个及更多子代理：底栏保留主状态行和一行数量总览，完整列表放在终端自带分屏、另一个终端窗口或已有的 tmux 窗格中。程序不会自动创建分屏，也不需要 tmux。
+
+1. 升级程序后，在实际安装目录的显示配置中，将已有 `[subagent]` 下的 `display` 设为 `"summary"`，保持 `enabled = true`。也可运行 `edit`，按 `m` 切换布局，再按 `Ctrl+S` 保存。
+2. 保持 `layout.max_rows` 大于主状态行数量；只有一个 `[[line]]` 时设为 `2` 即可。保留 `6` 也可，但不会扩展 Codex 底部高度。重启 Codex。
+3. 在主会话中用 `/status` 查看会话 ID，在同一台机器的另一个终端窗格运行：
+
+```sh
+"$HOME/.codex/codex-ccline/codex-ccline" watch --thread '<主会话ID>'
+```
+
+请替换占位符。自定义数据目录时追加 `--codex-home /absolute/path/to/codex-home`，或设置 `CODEX_HOME`。SSH 场景应在运行 Codex 的远端主机执行面板；它不会从本机猜测远端会话。找不到指定 ID、数据库缺失或格式不兼容时明确退出。
+
+下面是示意数据：
+
+```text
+子代理 3 · 运行 2 · 完成 1
+子代理           状态      模型                    上下文占用           回合耗时
+/root/layout     运行中    gpt-5.3-codex · high    50% · 56000 tokens   2m15s
+/root/git_field  运行中    gpt-5.3-codex · medium  25% · 34000 tokens   1m48s
+/root/duration   已完成    gpt-5.3-codex · high    10% · 20800 tokens   1m32s
+```
+
+- `↑` / `↓` 或 `j` / `k` 选择任务，任务超出窗口时翻页；`Home` / `End` 跳到首尾。
+- 下方显示选中任务的完整模型、上下文、当前回合任务和最近活动；`PgUp` / `PgDn` 滚动详情，`q` / `Esc` / `Ctrl+C` 退出。
+- 窗口至少 71 列、12 行。较窄时压缩列宽并将活动放入详情区；所有省略均标记 `…`，完整内容可在详情区滚动查看。
+- 默认每 2000 毫秒读取一次，`--refresh-ms 1000` 可改为每秒。面板按秒刷新耗时，并显示最近一次成功读取时间；时间戳以 UTC 标注。
+- 面板始终列出全部直属子代理，包括完成、中断和关闭任务；不自动混入孙级任务，也不跟随其他终端切换主会话。查看另一个主会话需重新指定 ID。
+
+一次性打印全部详情（无需交互终端）：
+
+```sh
+"$HOME/.codex/codex-ccline/codex-ccline" watch --thread '<主会话ID>' --once
+```
+
+数据口径：
+
+- **任务内容**：当前回合最近一条实际用户消息，保持原文，不根据名称生成摘要；因此可能是最近一次补充指令。未记录时显示“未提供”。
+- **最近活动**：分页历史中当前回合最后一项记录，支持进度消息、命令、工具调用及文件修改等；legacy 从 rollout 新增消息/工具记录读取。标注记录时间，不把最近活动声称为实时正在执行的操作；未知类型保留类型名并注明尚未支持详情。
+- **模型与上下文**：复用已有会话元数据及 token 记录；缺少 rollout 或 token 记录时上下文显示“未提供”，不拿主会话数据代替。上下文占用沿用底栏口径，不是累计 token 消耗。
+- **耗时**：当前或最近回合的开始到结束时间；运行中按当前时间计算，已完成后停止增长。不是跨所有回合的累计工作时间。
+- **读取与错误**：数据库只读；每个分页子代理只查询当前回合最新任务和活动，日志按偏移增量读取。新增面板独立于底栏进程读取数据，不启动 Codex/app-server、不调用模型、不抓取 `/subagents` 界面。两者共享解析规则，落盘时间可能晚于 Codex 实时事件。
+- 数据库/JSON 损坏、必需字段错误或未完整写入的日志会让面板退出并打印具体原因，恢复终端；不会保持旧表格假装刷新成功。修复或写入完成后手动重新启动。沿用现有读取限制：最多 128 个直属子代理，单次待读取 rollout 超过 8 MiB 显式报错。
+
+`watch` 不读取底栏显示配置；`--config` 不适用于该命令。此版本不修改已有个人配置，升级后需要按上述步骤启用总览。
 
 ### 交互式编辑
 
@@ -201,6 +252,7 @@ right = []
 
 - `↑` / `↓` 选择，`Enter` 切换设置或编辑字段；字段可输入名称或 TOML 内联表。
 - `Tab` 在各主行的 left/right 与子代理 left/right 之间切换。
+- `m` 在子代理逐行显示 `rows` 与数量总览 `summary` 之间切换。
 - `J` / `K` 排序，`Delete` 删除字段，`n` 新增主行，`D` 删除当前主行。
 - `Ctrl+S` 校验并保存，`q` / `Esc` 放弃。非法配置不会保存。
 - 下方预览是样例，不是实时统计；终端过小时可能需要扩大窗口查看。
@@ -341,6 +393,8 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 
 可以运行 `tests/integration.py --benchmark` 重测主状态行的延迟、内存和短时空闲 CPU 时间。
 
+0.3.0 独立面板的补充短测：同一台 macOS Apple Silicon 机器上，三个模拟 legacy 子代理、500 毫秒读取间隔（比默认更频繁），约 5.1 秒内面板 RSS 从 2.2 MiB 到 2.6 MiB，进程 CPU 时间增加约 0.02 秒。该数字不含临时 SQLite 子进程，不代表长日志首次读取、分页历史或长期运行的开销；面板只在执行 `watch` 时运行。
+
 ## 命令
 
 以下以 `codex-ccline` 代表构建出的 `./target/release/codex-ccline`，或安装目录中的完整程序路径。安装器不会把该目录自动加入 `PATH`。
@@ -349,6 +403,7 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 | --- | --- |
 | `preview` | 用内置样例预览；支持 `--plain`、`--json`、`--subagents`、`--width N` |
 | `edit` | 交互配置、排序、左右分组、多行和皮肤预览 |
+| `watch --thread ID` | 独立终端监控全部直属子代理；`--refresh-ms N` 设置间隔，`--once` 打印一次 |
 | `update` | 手动检查本项目 GitHub 正式 Releases，不安装更新 |
 | `check` | 检查显示配置；错误时退出码非零 |
 | `render --snapshot FILE` | 读取一个 Codex `StatuslineState` JSON，结合本地数据渲染一次 |
@@ -418,6 +473,7 @@ cargo build --release --locked
 python3 tests/integration.py
 python3 tests/subagents.py
 python3 tests/editor.py
+python3 tests/watch.py
 ```
 
 集成测试需要 Python 3.11+、Git 和 `sqlite3`，使用临时 Codex home 和临时 Git 仓库，覆盖安装/卸载、MCP 发现与读取、会话隔离、缓存、数据缺失和错误展示。当前集成测试及其进程管理方式已在 macOS 验证。
@@ -439,6 +495,8 @@ src/
   metrics.rs      指标与显示口径
   runtime.rs      Git、会话起始时间和缓存
   subagents.rs    精确父子关系、回合生命周期和增量用量
+  activity.rs     当前回合任务与最近活动读取
+  watch.rs        独立终端监控、任务选择和详情滚动
   updates.rs      本项目发布检查与缓存
   editor.rs       终端配置界面
   mcp.rs          原生状态栏 MCP 服务

@@ -594,6 +594,7 @@ mod tests {
         // Child rows use the same successful cache while a refresh is pending.
         cfg.subagent = Config::parse(crate::config::DEFAULT).unwrap().subagent;
         let child = crate::subagents::Child {
+            details: crate::activity::Details::default(),
             id: "child".into(),
             label: "child".into(),
             status: "running".into(),

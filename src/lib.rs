@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod config;
 pub mod editor;
 pub mod install;
@@ -9,6 +10,7 @@ pub mod snapshot;
 pub mod style;
 pub mod subagents;
 pub mod updates;
+pub mod watch;
 pub mod widgets;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -40,7 +42,7 @@ pub fn demo(cfg: &config::Config, width: Option<usize>, agents: bool) -> Result<
         }))),
         update: Some(Ok(updates::Release {
             checked_at: now,
-            latest: Some("0.3.0".into()),
+            latest: Some("0.4.0".into()),
         })),
         children: Some(Ok(Vec::new())),
         ..LocalData::default()
@@ -67,6 +69,7 @@ pub fn demo(cfg: &config::Config, width: Option<usize>, agents: bool) -> Result<
                 created: now - 65,
                 snapshot: child.clone(),
                 error: None,
+                details: activity::Details::default(),
             };
             let data = LocalData {
                 started: Some(Ok(Some(now - 65))),

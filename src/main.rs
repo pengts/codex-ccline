@@ -4,11 +4,12 @@ use codex_ccline::{
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "codex-ccline 0.2.3 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
+const HELP: &str = "codex-ccline 0.3.0 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
 
 命令:
   preview                  显示内置样例（不是实时数据）
   edit                     交互式配置与实时样例预览
+  watch --thread ID        独立终端面板，监控指定主会话的全部直属子代理
   update                   查询 GitHub 正式发布版本，不自动安装
   render --snapshot FILE   用真实 Codex StatuslineState JSON 渲染一次
   check                    检查配置，出错时返回非零退出码
@@ -22,6 +23,9 @@ const HELP: &str = "codex-ccline 0.2.3 — 基于 CCometixLine 2.0.1 的 Codex �
   --activate               install 时启用并选择本状态栏
   --subagents              preview 包含子代理样例
   --width N                preview 的左右布局宽度
+  --thread ID              watch 绑定的主会话 ID，不按工作目录猜测
+  --refresh-ms N           watch 数据读取间隔，500..60000 毫秒，默认 2000
+  --once                   watch 读取并打印一次，无需交互式终端
   --json                   preview/render 输出 Codex UI JSON
   --plain                  preview/render 输出无颜色文本
   --version                显示版本
@@ -32,6 +36,7 @@ const HELP: &str = "codex-ccline 0.2.3 — 基于 CCometixLine 2.0.1 的 Codex �
 fast 自动读取当前会话的 service_tier，不请求网络；缺失显示未提供，其他等级显示原值且不推测开关。
 weekly 读取 Codex 账户七天额度快照，显示剩余百分比，不增加网络查询；重置时间已过显示待更新。
 支持多行、子代理、13 种配色、plain/bracket/pill/powerline；自动左右对齐需要 Codex >=0.174.0。
+subagent.display=summary 将子代理行改为数量总览；watch 面板不受底栏高度限制。
 子代理多行需要 Codex 全屏模式：/tui 或 tui.fullscreen_transcript=true；不要使用 --no-alt-screen。
 安装后重启 Codex，打开 /statusline 选择 Codex CCometixLine。
 修改显示配置后重启 Codex 以重新加载。
@@ -71,6 +76,9 @@ fn run() -> Result<()> {
     let mut activate = false;
     let mut preview_agents = false;
     let mut width = None;
+    let mut parent_thread = None;
+    let mut refresh_ms = None;
+    let mut once = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => {
@@ -84,6 +92,16 @@ fn run() -> Result<()> {
             }
             "--json" => json = true,
             "--plain" => plain = true,
+            "--thread" => parent_thread = Some(args.next().ok_or("--thread 缺少主会话 ID")?),
+            "--refresh-ms" => {
+                refresh_ms = Some(
+                    args.next()
+                        .ok_or("--refresh-ms 缺少值")?
+                        .parse::<u64>()
+                        .map_err(|_| "--refresh-ms 必须为整数")?,
+                )
+            }
+            "--once" => once = true,
             "--activate" => activate = true,
             "--subagents" => preview_agents = true,
             "--width" => {
@@ -111,6 +129,12 @@ fn run() -> Result<()> {
     }
     if activate && command != "install" {
         return Err("--activate 仅适用于 install".into());
+    }
+    if command != "watch" && (parent_thread.is_some() || refresh_ms.is_some() || once) {
+        return Err("--thread/--refresh-ms/--once 仅适用于 watch".into());
+    }
+    if command == "watch" && config_path.is_some() {
+        return Err("watch 不使用底栏显示配置；刷新间隔请用 --refresh-ms".into());
     }
     if (json || plain) && !matches!(command.as_str(), "preview" | "render") {
         return Err("--json/--plain 仅适用于 preview/render".into());
@@ -149,6 +173,14 @@ fn run() -> Result<()> {
             }
         );
         return Ok(());
+    }
+    if command == "watch" {
+        return codex_ccline::watch::run(
+            &codex_home,
+            &parent_thread.ok_or("watch 需要 --thread 主会话ID；可在主会话 /status 中查看")?,
+            refresh_ms.unwrap_or(2000),
+            once,
+        );
     }
     let path = config_path.unwrap_or_else(|| codex_home.join(mcp::SERVER).join("config.toml"));
     if command == "serve" {

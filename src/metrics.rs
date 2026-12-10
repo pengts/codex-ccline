@@ -179,16 +179,7 @@ pub fn read(
             if let Some(error) = &task.error {
                 return Err(error.clone());
             }
-            let label = match task.status.as_str() {
-                "running" => "运行中",
-                "starting" => "启动中",
-                "completed" => "已完成",
-                "interrupted" => "已中断",
-                "failed" => "失败",
-                "closed" => "已关闭",
-                _ => "状态未知",
-            };
-            Reading::default().set("status", label)
+            Reading::default().set("status", task.status_label())
         }
         "task.elapsed" => {
             let task = local.task.as_ref().ok_or("没有子代理数据")?;

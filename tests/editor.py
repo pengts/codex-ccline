@@ -21,7 +21,11 @@ def run(path,keys):
                 if not data:break
                 output.extend(data)
     try:
-        drain(.2)
+        deadline=time.monotonic()+3
+        while 'Ctrl+S 才会写入文件'.encode() not in output:
+            drain(.05)
+            if time.monotonic()>deadline:
+                raise AssertionError('Editor did not become ready: '+output.decode(errors='replace'))
         for key in keys:os.write(master,key);drain(.08)
         child.wait(timeout=3);drain(.1)
         assert child.returncode==0,output.decode(errors='replace')
@@ -38,6 +42,8 @@ with tempfile.TemporaryDirectory(prefix='ccline-editor-') as d:
     # Tab selects first main row's right group; Enter adds a field through a text prompt.
     run(path,[b'\t',b'\r',b'\x7f'*5+b'model\r',b'\x13'])
     assert tomllib.loads(path.read_text())['line'][0]['right']==['model']
+    path.write_text(source);run(path,[b'm',b'\x13'])
+    assert tomllib.loads(path.read_text())['subagent']['display']=='summary'
     old=(ROOT/'examples/config-v1.toml').read_text()
     path.write_text(old);run(path,[b'\x13']);v=tomllib.loads(path.read_text());assert v['subagent']['enabled'] is False
     assert v['git']['timeout_ms']==2000

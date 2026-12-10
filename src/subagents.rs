@@ -19,6 +19,7 @@ pub struct Child {
     pub created: i64,
     pub snapshot: Snapshot,
     pub error: Option<String>,
+    pub details: crate::activity::Details,
 }
 impl Child {
     pub fn active(&self) -> bool {
@@ -27,6 +28,40 @@ impl Child {
     pub fn visible(&self, show_completed: bool) -> bool {
         show_completed || self.active() || self.status == "failed" || self.error.is_some()
     }
+    pub fn status_label(&self) -> &str {
+        match self.status.as_str() {
+            "running" => "运行中",
+            "starting" => "启动中",
+            "completed" => "已完成",
+            "interrupted" => "已中断",
+            "failed" => "失败",
+            "closed" => "已关闭",
+            _ => "状态未知",
+        }
+    }
+}
+
+pub fn summary(children: &[Child]) -> String {
+    let mut counts = vec![format!("子代理 {}", children.len())];
+    for (state, label) in [
+        ("running", "运行"),
+        ("starting", "启动"),
+        ("completed", "完成"),
+        ("failed", "失败"),
+        ("interrupted", "中断"),
+        ("closed", "关闭"),
+        ("unknown", "未知"),
+    ] {
+        let count = children.iter().filter(|c| c.status == state).count();
+        if count > 0 {
+            counts.push(format!("{label} {count}"));
+        }
+    }
+    let errors = children.iter().filter(|c| c.error.is_some()).count();
+    if errors > 0 {
+        counts.push(format!("读取错误 {errors}"));
+    }
+    counts.join(" · ")
 }
 
 #[derive(Deserialize)]
@@ -45,6 +80,7 @@ struct Row {
 #[derive(Deserialize)]
 struct Turn {
     thread_id: String,
+    turn_id: Option<String>,
     status: String,
     started_at: Option<i64>,
     completed_at: Option<i64>,
@@ -60,6 +96,7 @@ struct Log {
     completed: Option<i64>,
     context: Option<Context>,
     total: Option<Total>,
+    details: crate::activity::Details,
 }
 #[derive(Default)]
 pub struct Reader {
@@ -93,6 +130,20 @@ pub fn quoted(s: &str) -> String {
 
 impl Reader {
     pub fn read(&mut self, home: &Path, parent: &str, telemetry: bool) -> Result<Vec<Child>> {
+        self.read_inner(home, parent, telemetry, false)
+    }
+
+    pub fn read_details(&mut self, home: &Path, parent: &str) -> Result<Vec<Child>> {
+        self.read_inner(home, parent, true, true)
+    }
+
+    fn read_inner(
+        &mut self,
+        home: &Path,
+        parent: &str,
+        telemetry: bool,
+        details: bool,
+    ) -> Result<Vec<Child>> {
         let state = home.join("state_5.sqlite");
         if !state.try_exists().map_err(|e| e.to_string())? {
             return Err("子代理需要 state_5.sqlite 的精确父子关系，未按目录猜测任务".into());
@@ -123,8 +174,9 @@ impl Reader {
             if !history.try_exists().map_err(|e| e.to_string())? {
                 return Err("分页子代理缺少 thread_history_1.sqlite，无法判断运行状态".into());
             }
+            let turn_id = if details { ",turn_id" } else { "" };
             let sql = format!(
-                "SELECT thread_id,status,started_at,completed_at FROM thread_turns t WHERE thread_id IN ({}) AND rollout_ordinal=(SELECT MAX(rollout_ordinal) FROM thread_turns x WHERE x.thread_id=t.thread_id);",
+                "SELECT thread_id,status,started_at,completed_at{turn_id} FROM thread_turns t WHERE thread_id IN ({}) AND rollout_ordinal=(SELECT MAX(rollout_ordinal) FROM thread_turns x WHERE x.thread_id=t.thread_id);",
                 indexed.join(",")
             );
             for value in query(&history, &sql)? {
@@ -135,10 +187,33 @@ impl Reader {
                 }
             }
         }
+        let mut activities = if details && !turns.is_empty() {
+            let targets = turns
+                .values()
+                .map(|turn| {
+                    Ok((
+                        turn.thread_id.clone(),
+                        turn.turn_id
+                            .clone()
+                            .ok_or_else(|| format!("{} 缺少 turn_id", turn.thread_id))?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            crate::activity::read_history(&history, &targets)?
+        } else {
+            HashMap::new()
+        };
         let mut children = Vec::new();
         for row in rows {
-            let parsed = self.child(row, &mut turns, telemetry);
-            children.push(parsed?);
+            let paginated = row.history_mode == "paginated";
+            let mut child = self.child(row, &mut turns, telemetry, details)?;
+            if paginated
+                && details
+                && let Some(detail) = activities.remove(&child.id)
+            {
+                child.details = detail;
+            }
+            children.push(child);
         }
         Ok(children)
     }
@@ -148,6 +223,7 @@ impl Reader {
         row: Row,
         turns: &mut HashMap<String, Turn>,
         telemetry: bool,
+        details: bool,
     ) -> Result<Child> {
         if !matches!(row.edge_status.as_str(), "open" | "closed") {
             return Err(format!("{}: 未知父子关系状态 {}", row.id, row.edge_status));
@@ -162,7 +238,12 @@ impl Reader {
                 error = Some(previous.clone());
             } else {
                 let mut next = self.logs.get(&row.id).cloned().unwrap_or_default();
-                match read_log(path, &row.id, &mut next) {
+                match read_log(
+                    path,
+                    &row.id,
+                    &mut next,
+                    details && row.history_mode == "legacy",
+                ) {
                     Ok(()) => {
                         self.logs.insert(row.id.clone(), next);
                         log = self.logs.get(&row.id);
@@ -271,6 +352,7 @@ impl Reader {
             created: row.created_at,
             snapshot,
             error,
+            details: log.map(|l| l.details.clone()).unwrap_or_default(),
         })
     }
 }
@@ -280,7 +362,7 @@ fn stamp(v: &Value) -> Result<i64> {
         .map(|t| t.timestamp())
         .map_err(|e| format!("timestamp 错误: {e}"))
 }
-fn read_log(path: &Path, id: &str, log: &mut Log) -> Result<()> {
+fn read_log(path: &Path, id: &str, log: &mut Log, details: bool) -> Result<()> {
     if !log.path.as_os_str().is_empty() && log.path != path {
         return Err(format!("{id}: rollout 路径改变，请重启状态栏"));
     }
@@ -322,6 +404,10 @@ fn read_log(path: &Path, id: &str, log: &mut Log) -> Result<()> {
             log.verified = true;
         }
         let p = &v["payload"];
+        if details {
+            crate::activity::read_rollout(&v, &mut log.details)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         if v["type"] == "event_msg" {
             match p["type"].as_str() {
                 Some("task_started" | "turn_started") => {
@@ -407,6 +493,7 @@ mod tests {
             completed: Some(2),
             created: 1,
             error: None,
+            details: crate::activity::Details::default(),
             snapshot: Snapshot::parse(
                 serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap(),
             )

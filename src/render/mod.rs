@@ -77,6 +77,14 @@ pub fn render_all(
                 diagnostics.push(format!("subagent: {e}"));
                 rows.push(message("subagent: 错误"));
             }
+            Some(Ok(list)) if sub.display == crate::config::SubagentDisplay::Summary => {
+                rows.push(message(&crate::subagents::summary(list)));
+                for child in list {
+                    if let Some(error) = &child.error {
+                        diagnostics.push(format!("{}: {error}", child.label));
+                    }
+                }
+            }
             Some(Ok(list)) => {
                 let visible: Vec<_> = list
                     .iter()
@@ -134,7 +142,7 @@ pub fn render_all(
         || cfg
             .subagent
             .as_ref()
-            .filter(|s| s.enabled)
+            .filter(|s| s.enabled && s.display == crate::config::SubagentDisplay::Rows)
             .is_some_and(|s| !s.right.is_empty());
     if has_right && !modern && width.is_none() {
         return Err(
@@ -397,6 +405,19 @@ if span.style.underline{props.insert("underline".into(),true.into());}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_uses_one_row_and_reports_all_children() {
+        let mut cfg = Config::parse(crate::config::DEFAULT).unwrap();
+        cfg.layout.max_rows = 2;
+        cfg.subagent.as_mut().unwrap().display = crate::config::SubagentDisplay::Summary;
+        let preview = crate::demo(&cfg, None, true).unwrap();
+        assert!(preview.plain.contains("子代理 3 · 运行 3"));
+        assert_eq!(preview.plain.lines().count(), 2);
+        assert!(!preview.plain.contains("/root/layout"));
+        assert!(!cfg.subagent_uses("context"));
+        let preview = crate::demo(&cfg, None, false).unwrap();
+        assert!(preview.plain.contains("子代理 0"));
+    }
     #[test]
     fn main_and_task_rows_are_distinct() {
         let cfg = Config::parse(crate::config::DEFAULT).unwrap();

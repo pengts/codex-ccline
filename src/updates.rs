@@ -164,7 +164,7 @@ mod tests {
         assert!(
             display(&Release {
                 checked_at: 1,
-                latest: Some("0.3.0".into())
+                latest: Some("0.4.0".into())
             })
             .unwrap()
             .is_some()

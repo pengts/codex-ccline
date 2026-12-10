@@ -61,6 +61,9 @@ pub fn run(path: &Path) -> Result<()> {
             }
         }
     }
+    if doc["subagent"].get("display").is_none() {
+        doc["subagent"]["display"] = value("rows");
+    }
     terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)
         .map_err(|e| e.to_string())?;
@@ -88,12 +91,15 @@ pub fn run(path: &Path) -> Result<()> {
         )
         .map_err(|e| e.to_string())?;
         let mut out = io::stdout();
-        write!(out,"codex-ccline 配置  {}\r\n↑↓ 选择 · Tab 换分组 · Enter 编辑 · J/K 排序 · n 新行 · Ctrl+S 保存 · q 放弃\r\n\r\n",path.display()).map_err(|e|e.to_string())?;
+        write!(out,"codex-ccline 配置  {}\r\n↑↓ 选择 · Tab 换分组 · Enter 编辑 · J/K 排序 · n 新行 · m 子代理布局 · Ctrl+S 保存 · q 放弃\r\n\r\n",path.display()).map_err(|e|e.to_string())?;
         let entries = [
             format!("皮肤: {}", doc["skin"]),
             format!("配色: {}", doc["palette"]),
             format!("字符: {}", doc["glyphs"]),
-            format!("子代理: {}", doc["subagent"]["enabled"]),
+            format!(
+                "子代理: {} · 布局: {}（m 切换）",
+                doc["subagent"]["enabled"], doc["subagent"]["display"]
+            ),
             format!("完成任务: {}", doc["subagent"]["show_completed"]),
             format!("更新检查: {}", doc["update"]["check"]),
             format!("显示行数: {}", doc["layout"]["max_rows"]),
@@ -162,6 +168,17 @@ pub fn run(path: &Path) -> Result<()> {
             continue;
         }
         match key.code {
+            KeyCode::Char('m') => {
+                let current = doc["subagent"]["display"]
+                    .as_str()
+                    .ok_or("子代理 display 必须是字符串")?;
+                let next = match current {
+                    "rows" => "summary",
+                    "summary" => "rows",
+                    _ => return Err("未知子代理布局".into()),
+                };
+                doc["subagent"]["display"] = value(next);
+            }
             KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
             KeyCode::Up => selection = selection.saturating_sub(1),
             KeyCode::Down => selection = (selection + 1).min(count - 1),

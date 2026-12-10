@@ -31,6 +31,7 @@ interval_hours = 24
 
 [subagent]
 enabled = true
+display = "rows"
 refresh_ms = 2000
 show_completed = false
 left = [
