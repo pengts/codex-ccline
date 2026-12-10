@@ -2,7 +2,7 @@
 
 基于 [CCometixLine 2.0.1](https://github.com/Haleclipse/CCometixLine/tree/v2.0.1) 的轻量 Codex CLI 原生状态栏，用 Rust 实现。
 
-在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量、累计缓存命中率和账户 weekly 剩余额度。通过 Codex 的实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
+在终端底部显示模型、Fast 开关、目录、会话名称、时长、Git 状态、上下文用量、累计缓存命中率和账户 weekly 剩余额度。面向标准 OpenAI Codex CLI，通过实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
 
 [快速开始](#快速开始) · [配置](#配置) · [指标口径](#指标口径) · [常见问题](#常见问题) · [参与开发](CONTRIBUTING.md)
 
@@ -11,12 +11,13 @@
 以下是默认配置的内置样例，不是真实会话数据；实际终端中各字段带有颜色：
 
 ```text
-◆ gpt-5.3-codex · high | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中 | ◷ Weekly 剩余 62%
+◆ gpt-5.3-codex · high | » Fast 开 | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中 | ◷ Weekly 剩余 62%
 ```
 
 - 使用 ccline 的文本模板、Unicode 仪表和颜色组件。
 - 字段可增删、排序，可调整图标、颜色、分隔符和上下文仪表样式。
 - 一个常驻 Rust 进程处理状态栏请求，刷新时不重新启动渲染程序。
+- Fast 状态直接读取当前会话快照；切换模式或会话时自动更新，不按模型名称或速度猜测。
 - Git 查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
 - 默认不发起网络请求；启用更新检查后仅访问本项目 GitHub Releases，不依赖 Node.js、tmux 或修改版 Codex。
 - 子代理按父会话精确绑定，根据回合记录区分运行、完成、失败和中断。
@@ -25,7 +26,7 @@
 
 ## 当前状态与兼容性
 
-当前版本为 **0.2.2**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.2.3**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
@@ -103,20 +104,20 @@ fullscreen_transcript = true
 
 这个命令的三个子代理是固定样例。实际接入已使用隔离的 Codex 0.172.0 全屏终端与模拟任务记录验证，不会为了验证而启动模型任务。
 
-### 使用自定义 Codex home 或 TCodex
+### Codex 数据目录
 
 目录选择优先级为：`--codex-home` → `CODEX_HOME` 环境变量 → `~/.codex`。
 
-例如，TCodex 使用 `~/.tcodex` 时：
+标准 Codex 默认使用 `~/.codex`，无需额外指定。也可以显式传入该目录：
 
 ```sh
 ./target/release/codex-ccline install \
-  --codex-home "$HOME/.tcodex" \
+  --codex-home "$HOME/.codex" \
   --config ./config.toml \
   --activate
 ```
 
-请使用实际运行 Codex 的数据目录。连接远程 app-server 时，应在 **app-server 所在机器**上安装；程序路径、Git 和会话记录都需要在该机器上可访问。
+如果通过 `CODEX_HOME` 使用自定义目录，请在安装、编辑和卸载时保持一致。连接远程 app-server 时，应在 **app-server 所在机器**上安装；程序路径、Git 和会话记录都需要在该机器上可访问。
 
 ## 配置
 
@@ -134,6 +135,7 @@ fullscreen_transcript = true
 [[line]]
 left = [
     "model",
+    "fast",
     { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
     "session_name",
     "duration",
@@ -183,9 +185,19 @@ right = []
 
 ### 交互式编辑
 
+已安装到标准 Codex 默认目录时，编辑实际使用的个人配置：
+
+```sh
+"$HOME/.codex/codex-ccline/codex-ccline" edit
+```
+
+在源码目录中修改仓库配置并预览：
+
 ```sh
 ./target/release/codex-ccline edit --config ./config.toml
 ```
+
+这两个命令编辑的是不同文件。自定义 Codex home 请使用对应目录中的程序，并添加 `--codex-home /absolute/path/to/codex-home`。保存显示配置后重启 Codex CLI 生效。
 
 - `↑` / `↓` 选择，`Enter` 切换设置或编辑字段；字段可输入名称或 TOML 内联表。
 - `Tab` 在各主行的 left/right 与子代理 left/right 之间切换。
@@ -241,6 +253,7 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 | 指标 | 显示内容 | 模板字段 |
 | --- | --- | --- |
 | `model` | 模型名称和推理等级 | `name`、`effort` |
+| `fast` | 当前会话 Fast 开关；由 service tier 自动识别 | `status`、`tier`、`label` |
 | `dir` | 工作目录；`parent` 显示最后两级目录 | `path`、`name` |
 | `session_name` | 当前会话名称；没有名称时显示“未命名” | `name` |
 | `duration` | 当前时间减去会话创建时间，包含空闲和恢复会话之前的时间 | `elapsed` |
@@ -261,6 +274,29 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 
 它不是缓存剩余有效时间，也不是仅最近一次请求的命中率。`context.tokens` 使用 Codex 的当前上下文 `used_tokens`，不以累计输入/输出 token 替代。
 
+### Fast 模式
+
+0.2.3 默认在主状态行的 `"model"` 后加入 `"fast"`。这是显示选项，不会改变 Codex 的服务等级。数据来自当前快照的 `thread.model.service_tier`，每次刷新重新读取，无需额外网络请求、日志扫描或配置文件推断。
+
+| Codex 报告的值 | 默认显示 |
+| --- | --- |
+| `fast` / `priority` | `Fast 开` |
+| `normal` / `default` | `Fast 关` |
+| 字段缺失或 `null` | `Fast 未提供`，不判断为关闭 |
+| 其他服务等级 | `Fast 未知（等级名称 / 原值）`，没有名称时仅显示原值 |
+
+官方 Codex 0.172/0.174 在会话设置确认后将 `priority` 映射为 `fast`、默认模式映射为 `normal`；初始化期间可能尚未提供该字段。其他自定义等级不会按名称模糊匹配为 Fast。非字符串、空字符串或控制字符会被明确报告为无效快照。
+
+若模型支持，可在 Codex 中用 `/fast` 切换；插件在收到新快照后更新显示。`tier` 是原始服务等级，`label` 是 Codex 提供的展示名称。只有展示名称而没有 `service_tier` 时仍显示未提供。
+
+已有安装升级会保留个人配置。在已有 `[[line]].left` 的 `"model"` 后插入 `"fast"`，或者以下无图标字段，然后检查并重启 Codex：
+
+```toml
+{ metric = "fast", icon = "", format = "Fast {status}" }
+```
+
+子代理默认不显示 Fast：目前本地子代理记录没有提供相应服务等级。若在子代理行添加该字段，将显示未提供，不继承主会话的 Fast 状态。
+
 ### Weekly 剩余额度
 
 0.2.2 默认在主状态行末尾添加 `"weekly"`。已有安装升级时会保留个人配置，需要自己在已有 `[[line]].left` 中加入该条目，再重启 Codex。
@@ -274,7 +310,7 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 - 直接使用当前 Codex 状态栏快照的 `account.rate_limits`，匹配 `limit_id = "codex"` 和 `window_minutes = 10080`，计算 `100 - used_percent`。七天窗口可以出现在 primary 或 secondary，不能把 secondary 固定当作周额度。
 - 这是账户在当前七天额度窗口内的共享余量，不是本会话剩余 token，也不是按本地自然周推算。插件不额外调用额度接口、不扫描其他会话、不从使用量猜套餐。
 - `remaining` 表示剩余百分比，`used` 表示已用百分比。保留最多一位小数；不足 0.1% 时显示 `<0.1%`。Codex 允许已用量超过 100%，此时保留负的剩余百分比，明确反映超额，不裁成正常的零。
-- 没有账户数据、没有明确七天窗口或宿主未提供套餐额度时显示 `weekly: 未提供`。TCodex 或第三方服务需要先在快照中提供此数据，插件才能显示。
+- 没有账户数据、没有明确七天窗口或 Codex 未提供套餐额度时显示 `weekly: 未提供`。插件只显示 Codex 快照实际提供的数据。
 - 重置时间已过而新快照未到时显示 `Weekly 待更新`，不会自行补满 100%。重复窗口、负的已用比例或无效时间显示错误；类型错误由快照解析明确报告。
 - 当前只支持文本展示；将来若宿主提供其他套餐额度字段，需要明确其口径后再适配。
 
@@ -350,12 +386,6 @@ cargo build --release --locked
 "$HOME/.codex/codex-ccline/codex-ccline" uninstall
 ```
 
-TCodex 示例：
-
-```sh
-"$HOME/.tcodex/codex-ccline/codex-ccline" uninstall --codex-home "$HOME/.tcodex"
-```
-
 卸载会保留程序和显示配置，方便重新启用；不会恢复之前的第三方 provider，也不会关闭共享的实验性功能开关。重启 Codex 后，如不再需要，可以手动删除 `<Codex home>/codex-ccline/` 目录。
 
 ## 常见问题
@@ -363,6 +393,7 @@ TCodex 示例：
 | 现象 | 处理方式 |
 | --- | --- |
 | `/statusline` 找不到本项目 | 确认 Codex 版本、安装使用的 Codex home 和服务所在机器一致；启用 **Custom status line** 并重启 |
+| `Fast 未提供` / `Fast 未知（…）` | 前者表示 Codex 没有报告 service tier；后者保留了其他等级的原值。不根据模型名称、推理等级或生成速度判断 Fast |
 | `duration: 未记录` | 当前会话尚无可读取的起始记录；不推测时长，会话状态变化后再查询 |
 | `context: 未提供` / `cache: 未提供` | Codex 尚未提供相应统计；输入 token 为零时缓存比例也未定义 |
 | `weekly: 未提供` / `Weekly 待更新` | 前者表示宿主没有提供明确的 Codex 七天额度；后者表示旧窗口已到重置时间，等待新快照，不会本地推算余额 |

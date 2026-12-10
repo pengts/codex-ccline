@@ -69,6 +69,12 @@ pub fn spec(name: &str) -> Option<Spec> {
             IconKey::Model,
             14,
         ),
+        "fast" => (
+            &["status", "tier", "label"],
+            "Fast {status}",
+            IconKey::Fast,
+            6,
+        ),
         "dir" => (&["path", "name"], "{path}", IconKey::Dir, 10),
         "session_name" => (&["name"], "{name}", IconKey::SessionName, 2),
         "duration" => (&["elapsed"], "{elapsed}", IconKey::Duration, 5),
@@ -124,6 +130,32 @@ pub fn read(
 ) -> Result<Reading> {
     let t = &s.thread;
     Ok(match item.metric.as_str() {
+        "fast" => {
+            let mut reading = Reading::default();
+            if let Some(label) = &t.model.service_tier_display_name {
+                reading = reading.set("label", label);
+            }
+            match t.model.service_tier.as_deref() {
+                Some(tier @ ("fast" | "priority")) => reading
+                    .set("status", "开")
+                    .set("tier", tier)
+                    .severity(Severity::Good),
+                Some(tier @ ("normal" | "default")) => {
+                    reading.set("status", "关").set("tier", tier)
+                }
+                Some(tier) => {
+                    let detail = match t.model.service_tier_display_name.as_deref() {
+                        Some(label) if label != tier => format!("{label} / {tier}"),
+                        _ => tier.to_owned(),
+                    };
+                    reading
+                        .set("status", format!("未知（{detail}）"))
+                        .set("tier", tier)
+                        .severity(Severity::Warn)
+                }
+                None => reading.set("status", "未提供").severity(Severity::Warn),
+            }
+        }
         "weekly" => {
             let window = s
                 .weekly_window()?
@@ -350,6 +382,77 @@ fn duration(seconds: i64) -> String {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    fn fast(tier: Value, label: Value) -> Result<Reading> {
+        let mut data: Value =
+            serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap();
+        data["thread"]["model"]["service_tier"] = tier;
+        data["thread"]["model"]["service_tier_display_name"] = label;
+        let state = Snapshot::parse(data)?;
+        read(
+            &ItemConfig {
+                metric: "fast".into(),
+                ..ItemConfig::default()
+            },
+            &state,
+            &LocalData::default(),
+            1000,
+            Path::new("/demo"),
+        )
+    }
+
+    #[test]
+    fn fast_uses_explicit_tier_and_keeps_absent_or_other_tiers_distinct() {
+        for (tier, expected) in [
+            ("fast", "开"),
+            ("priority", "开"),
+            ("normal", "关"),
+            ("default", "关"),
+        ] {
+            let reading = fast(json!(tier), Value::Null).unwrap();
+            assert_eq!(reading.get("status").unwrap().text, expected);
+            assert_eq!(reading.get("tier").unwrap().text, tier);
+        }
+        let missing = fast(Value::Null, json!("Fast")).unwrap();
+        assert_eq!(missing.get("status").unwrap().text, "未提供");
+        assert!(missing.get("tier").is_none());
+        let other = fast(json!("acme-priority"), json!("Turbo")).unwrap();
+        assert_eq!(
+            other.get("status").unwrap().text,
+            "未知（Turbo / acme-priority）"
+        );
+        assert_eq!(
+            fast(json!("flex"), Value::Null)
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .text,
+            "未知（flex）"
+        );
+        assert_eq!(
+            fast(json!("Fast"), Value::Null)
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .text,
+            "未知（Fast）"
+        );
+    }
+
+    #[test]
+    fn fast_rejects_malformed_tier_instead_of_reporting_off() {
+        for tier in [
+            json!(true),
+            json!(42),
+            json!(""),
+            json!("  "),
+            json!("fast\n"),
+        ] {
+            assert!(fast(tier, Value::Null).is_err());
+        }
+        assert!(fast(json!("fast"), json!(7)).is_err());
+        assert!(fast(json!("fast"), json!("\u{1b}[31mFast")).is_err());
+    }
 
     fn weekly(account: Value) -> Result<Reading> {
         let mut data: Value =

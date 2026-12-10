@@ -255,6 +255,8 @@ impl Reader {
                 model: Model {
                     display_name: model,
                     reasoning_level: row.reasoning_effort,
+                    service_tier: None,
+                    service_tier_display_name: None,
                 },
                 workspace: Workspace { cwd: row.cwd },
                 usage: Usage { context, total },

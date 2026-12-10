@@ -47,6 +47,7 @@ right = []
 [[line]]
 left = [
     "model",
+    "fast",
     { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
     "session_name",
     "duration",

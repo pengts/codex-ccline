@@ -345,7 +345,7 @@ fn paint_side(
 }
 fn category(metric: &str) -> Category {
     match metric {
-        "model" => Category::Identity,
+        "model" | "fast" => Category::Identity,
         "dir" => Category::Workspace,
         "git" => Category::Vcs,
         "context" => Category::Context,
@@ -412,6 +412,23 @@ mod tests {
         let r = render(&s, &cfg, &local, 1000, Path::new("/demo")).unwrap();
         assert!(r.plain.contains("42% · 84.0k tokens"));
         assert!(r.plain.contains("88% 累计命中"));
+        assert!(r.plain.contains("Fast 开"));
+    }
+    #[test]
+    fn demo_subagents_do_not_inherit_main_thread_fast_setting() {
+        let mut cfg = Config::parse(crate::config::DEFAULT).unwrap();
+        cfg.subagent.as_mut().unwrap().left =
+            vec![Item::Name("task.label".into()), Item::Name("fast".into())];
+        let preview = crate::demo(&cfg, None, true).unwrap();
+        assert!(preview.plain.lines().next().unwrap().contains("Fast 开"));
+        assert!(
+            preview
+                .plain
+                .lines()
+                .nth(1)
+                .unwrap()
+                .contains("Fast 未提供")
+        );
     }
     #[test]
     fn unsupported_right_alignment_is_explicit() {

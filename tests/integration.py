@@ -113,6 +113,7 @@ def main():
         second["thread"]["id"] = "019af75b-a000-7000-8000-000000000002"
         second["thread"]["name"] = "第二会话"
         second["thread"]["usage"]["context"].update(used_tokens=20000, used_percentage=10)
+        second["thread"]["model"].update(service_tier="normal", service_tier_display_name="Standard")
         for s, seconds in [(snapshot, 900), (second, 120)]:
             stamp = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)
             path = home / "sessions/2026/12/09" / f"rollout-2026-12-09T00-00-00-{s['thread']['id']}.jsonl"
@@ -133,6 +134,26 @@ def main():
             assert "2m" in two and "10% · 20.0k tokens" in two and "第二会话" in two, two
             assert "main *" in one, one
             assert "15m" in text(provider.read(snapshot))
+
+            # Service tier is from this refresh's thread, not the model name or another session.
+            assert "Fast 开" in one and "Fast 关" in two, (one, two)
+            assert "Fast 开" in text(provider.read(snapshot))
+            fast_toggle = copy.deepcopy(snapshot)
+            for tier, label, expected in [
+                ("normal", "Standard", "Fast 关"),
+                ("fast", "Fast", "Fast 开"),
+                (None, "Fast", "Fast 未提供"),
+                ("acme-priority", "Turbo", "Fast 未知（Turbo / acme-priority）"),
+            ]:
+                fast_toggle["thread"]["model"].update(service_tier=tier, service_tier_display_name=label)
+                assert expected in text(provider.read(fast_toggle))
+            fast_toggle["thread"]["model"].pop("service_tier")
+            fast_toggle["thread"]["model"].pop("service_tier_display_name")
+            assert "Fast 未提供" in text(provider.read(fast_toggle))
+            fast_toggle["thread"]["model"]["service_tier"] = True
+            malformed = provider.request("resources/read", {"uri": URI, "_meta": {KEY: fast_toggle}})
+            assert "Codex 快照格式错误" in malformed["error"]["message"], malformed
+            assert "Fast 开" in text(provider.read(snapshot))
 
             # Weekly is account-wide and comes from each new snapshot, not cached logs.
             assert "Weekly 剩余 62%" in one, one

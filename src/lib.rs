@@ -55,6 +55,9 @@ pub fn demo(cfg: &config::Config, width: Option<usize>, agents: bool) -> Result<
             let mut child = s.clone();
             child.thread.id = format!("demo-child-{i}");
             child.thread.name = Some(name.to_string());
+            // The local child records do not report service tier; never inherit the parent's.
+            child.thread.model.service_tier = None;
+            child.thread.model.service_tier_display_name = None;
             let task = subagents::Child {
                 id: child.thread.id.clone(),
                 label: name.to_string(),

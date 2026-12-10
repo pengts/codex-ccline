@@ -46,6 +46,8 @@ pub struct Agent {
 pub struct Model {
     pub display_name: String,
     pub reasoning_level: Option<String>,
+    pub service_tier: Option<String>,
+    pub service_tier_display_name: Option<String>,
 }
 #[derive(Debug, Deserialize, Clone)]
 pub struct Workspace {
@@ -131,6 +133,20 @@ impl Snapshot {
         }
         if let Some(reasoning) = &t.model.reasoning_level {
             visible_text(reasoning, "thread.model.reasoning_level")?;
+        }
+        for (value, label) in [
+            (&t.model.service_tier, "thread.model.service_tier"),
+            (
+                &t.model.service_tier_display_name,
+                "thread.model.service_tier_display_name",
+            ),
+        ] {
+            if let Some(value) = value {
+                visible_text(value, label)?;
+                if value.trim().is_empty() {
+                    return Err(format!("{label} 已提供但为空，不能用于判断 Fast 状态"));
+                }
+            }
         }
         let context = &t.usage.context;
         if context

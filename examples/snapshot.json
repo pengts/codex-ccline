@@ -11,7 +11,7 @@
     "id":"019af75b-a000-7000-8000-000000000001",
     "name":"状态栏移植",
     "agent":{"state":"working"},
-    "model":{"display_name":"gpt-5.3-codex","reasoning_level":"high","provider":"openai"},
+    "model":{"display_name":"gpt-5.3-codex","reasoning_level":"high","provider":"openai","service_tier":"fast","service_tier_display_name":"Fast"},
     "workspace":{"cwd":"/demo/projects/codex-ccline"},
     "usage": {
       "context":{"context_window_size":200000,"used_tokens":84000,"used_percentage":42},
