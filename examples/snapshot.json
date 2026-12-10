@@ -1,6 +1,11 @@
 {
   "app": {"cli_version":"0.172.0","display_mode":"standard"},
-  "account": {"rate_limits":[]},
+  "account": {"rate_limits":[{
+    "limit_id":"codex",
+    "limit_name":"Codex",
+    "primary_limit":{"used_percent":22,"window_minutes":300,"resets_at":null},
+    "secondary_limit":{"used_percent":38,"window_minutes":10080,"resets_at":null}
+  }]},
   "config": {"statusline_items":[]},
   "thread": {
     "id":"019af75b-a000-7000-8000-000000000001",

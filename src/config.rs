@@ -223,7 +223,10 @@ impl Config {
                 if item.metric == "update" && task {
                     return Err("update 只能用于主状态行".into());
                 }
-                let spec = metrics::spec(&item.metric).ok_or_else(|| format!("不支持指标 {:?}；可用: model, dir, session_name, duration, git, context, cache", item.metric))?;
+                if item.metric == "weekly" && task {
+                    return Err("weekly 是账户共享额度，请配置在主状态行而非子代理行".into());
+                }
+                let spec = metrics::spec(&item.metric).ok_or_else(|| format!("不支持指标 {:?}；可用: model, dir, session_name, duration, git, context, cache, weekly, update（task.* 仅用于子代理）", item.metric))?;
                 for (key, value) in [
                     ("icon_color", &item.icon_color),
                     ("color", &item.color),

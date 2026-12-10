@@ -7,6 +7,23 @@ use std::path::Path;
 pub struct Snapshot {
     pub app: App,
     pub thread: Thread,
+    pub account: Option<Account>,
+}
+#[derive(Debug, Deserialize, Clone)]
+pub struct Account {
+    pub rate_limits: Option<Vec<RateLimit>>,
+}
+#[derive(Debug, Deserialize, Clone)]
+pub struct RateLimit {
+    pub limit_id: String,
+    pub primary_limit: Option<RateLimitWindow>,
+    pub secondary_limit: Option<RateLimitWindow>,
+}
+#[derive(Debug, Deserialize, Clone)]
+pub struct RateLimitWindow {
+    pub used_percent: f64,
+    pub window_minutes: Option<i64>,
+    pub resets_at: Option<i64>,
 }
 #[derive(Debug, Deserialize, Clone)]
 pub struct App {
@@ -52,6 +69,43 @@ pub struct Total {
 }
 
 impl Snapshot {
+    /// Account-wide Codex quota; the seven-day window can occupy either slot.
+    pub fn weekly_window(&self) -> Result<Option<&RateLimitWindow>> {
+        let Some(limits) = self.account.as_ref().and_then(|a| a.rate_limits.as_ref()) else {
+            return Ok(None);
+        };
+        let mut codex_limits = limits.iter().filter(|limit| limit.limit_id == "codex");
+        let Some(limit) = codex_limits.next() else {
+            return Ok(None);
+        };
+        if codex_limits.next().is_some() {
+            return Err("账户快照含多个 limit_id=codex，无法唯一确定 weekly 额度".into());
+        }
+        let mut weekly = None;
+        for window in [&limit.primary_limit, &limit.secondary_limit]
+            .into_iter()
+            .flatten()
+        {
+            if window.window_minutes.is_some_and(|minutes| minutes <= 0) {
+                return Err("codex 额度的 window_minutes 必须为正数或未提供".into());
+            }
+            if window.window_minutes != Some(7 * 24 * 60) {
+                continue;
+            }
+            if weekly.is_some() {
+                return Err("codex 同时报告两个七天额度窗口，无法唯一确定 weekly 额度".into());
+            }
+            if !window.used_percent.is_finite() || window.used_percent < 0.0 {
+                return Err("weekly used_percent 必须为非负有限数值，未修正异常数据".into());
+            }
+            if window.resets_at.is_some_and(|timestamp| timestamp <= 0) {
+                return Err("weekly resets_at 必须为正的 UNIX 时间或未提供".into());
+            }
+            weekly = Some(window);
+        }
+        Ok(weekly)
+    }
+
     pub fn parse(value: Value) -> Result<Self> {
         let state: Self =
             serde_json::from_value(value).map_err(|e| format!("Codex 快照格式错误: {e}"))?;

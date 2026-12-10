@@ -242,6 +242,7 @@ impl Reader {
             return Err("子代理 cwd 必须为绝对路径".into());
         }
         let snapshot = Snapshot {
+            account: None,
             app: App {
                 cli_version: "0.172.0".into(),
             },

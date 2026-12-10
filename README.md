@@ -2,7 +2,7 @@
 
 基于 [CCometixLine 2.0.1](https://github.com/Haleclipse/CCometixLine/tree/v2.0.1) 的轻量 Codex CLI 原生状态栏，用 Rust 实现。
 
-在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量和累计缓存命中率。通过 Codex 的实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
+在终端底部显示模型、目录、会话名称、时长、Git 状态、上下文用量、累计缓存命中率和账户 weekly 剩余额度。通过 Codex 的实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
 
 [快速开始](#快速开始) · [配置](#配置) · [指标口径](#指标口径) · [常见问题](#常见问题) · [参与开发](CONTRIBUTING.md)
 
@@ -11,7 +11,7 @@
 以下是默认配置的内置样例，不是真实会话数据；实际终端中各字段带有颜色：
 
 ```text
-◆ gpt-5.3-codex · high | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中
+◆ gpt-5.3-codex · high | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中 | ◷ Weekly 剩余 62%
 ```
 
 - 使用 ccline 的文本模板、Unicode 仪表和颜色组件。
@@ -25,7 +25,7 @@
 
 ## 当前状态与兼容性
 
-当前版本为 **0.2.1**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.2.2**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
@@ -140,6 +140,7 @@ left = [
     "git",
     { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
     "cache",
+    "weekly",
 ]
 right = []
 ```
@@ -246,6 +247,7 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 | `git` | 分支、工作区状态、ahead/behind；`*` 表示有改动 | `branch`、`status`、`ahead`、`behind` |
 | `context` | Codex 报告的当前上下文占用百分比与 token 数 | `pct`、`tokens`、`window` |
 | `cache` | 当前会话累计输入 token 的缓存命中率 | `hit`、`read`、`input` |
+| `weekly` | Codex 当前账户的七天额度剩余百分比，仅用于主状态行 | `remaining`、`used`、`status` |
 | `update` | 新正式版本提示；已是最新或尚无 Release 时不显示 | `version` |
 | `task.label`、`task.name` | 子代理规范路径/名称，缺失时显示其 ID | `name` |
 | `task.status` | 子代理回合状态 | `status` |
@@ -258,6 +260,23 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 ```
 
 它不是缓存剩余有效时间，也不是仅最近一次请求的命中率。`context.tokens` 使用 Codex 的当前上下文 `used_tokens`，不以累计输入/输出 token 替代。
+
+### Weekly 剩余额度
+
+0.2.2 默认在主状态行末尾添加 `"weekly"`。已有安装升级时会保留个人配置，需要自己在已有 `[[line]].left` 中加入该条目，再重启 Codex。
+
+例如，可使用以下字段配置来自定义文字（放入已有的 `left` 数组，不要单独替换整个配置）：
+
+```toml
+{ metric = "weekly", icon = "", format = "Weekly [剩余 {remaining}%][{status}]" }
+```
+
+- 直接使用当前 Codex 状态栏快照的 `account.rate_limits`，匹配 `limit_id = "codex"` 和 `window_minutes = 10080`，计算 `100 - used_percent`。七天窗口可以出现在 primary 或 secondary，不能把 secondary 固定当作周额度。
+- 这是账户在当前七天额度窗口内的共享余量，不是本会话剩余 token，也不是按本地自然周推算。插件不额外调用额度接口、不扫描其他会话、不从使用量猜套餐。
+- `remaining` 表示剩余百分比，`used` 表示已用百分比。保留最多一位小数；不足 0.1% 时显示 `<0.1%`。Codex 允许已用量超过 100%，此时保留负的剩余百分比，明确反映超额，不裁成正常的零。
+- 没有账户数据、没有明确七天窗口或宿主未提供套餐额度时显示 `weekly: 未提供`。TCodex 或第三方服务需要先在快照中提供此数据，插件才能显示。
+- 重置时间已过而新快照未到时显示 `Weekly 待更新`，不会自行补满 100%。重复窗口、负的已用比例或无效时间显示错误；类型错误由快照解析明确报告。
+- 当前只支持文本展示；将来若宿主提供其他套餐额度字段，需要明确其口径后再适配。
 
 ### 会话时长的数据来源
 
@@ -346,6 +365,7 @@ TCodex 示例：
 | `/statusline` 找不到本项目 | 确认 Codex 版本、安装使用的 Codex home 和服务所在机器一致；启用 **Custom status line** 并重启 |
 | `duration: 未记录` | 当前会话尚无可读取的起始记录；不推测时长，会话状态变化后再查询 |
 | `context: 未提供` / `cache: 未提供` | Codex 尚未提供相应统计；输入 token 为零时缓存比例也未定义 |
+| `weekly: 未提供` / `Weekly 待更新` | 前者表示宿主没有提供明确的 Codex 七天额度；后者表示旧窗口已到重置时间，等待新快照，不会本地推算余额 |
 | 字段显示“错误” | 查看 MCP stderr 中的具体原因，或使用实际快照运行 `render`；修复后重启服务，失败结果不会被自动重试掩盖 |
 | `git: 错误` | 确认 Git 和仓库有效；按 `git.timeout_ms` 超时。共享盘可设为 3000–5000 后检查并重启 |
 | `duration: 错误` | 检查 `sqlite3` 和会话数据库/记录格式；数据库错误不会转而使用 rollout 时间 |

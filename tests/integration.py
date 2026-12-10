@@ -134,6 +134,24 @@ def main():
             assert "main *" in one, one
             assert "15m" in text(provider.read(snapshot))
 
+            # Weekly is account-wide and comes from each new snapshot, not cached logs.
+            assert "Weekly 剩余 62%" in one, one
+            changed_quota = copy.deepcopy(snapshot)
+            changed_quota["account"]["rate_limits"][0]["secondary_limit"]["used_percent"] = 70
+            assert "Weekly 剩余 30%" in text(provider.read(changed_quota))
+            unknown_quota = copy.deepcopy(snapshot)
+            unknown_quota["account"]["rate_limits"] = []
+            absent = text(provider.read(unknown_quota))
+            assert "weekly: 未提供" in absent and "Weekly 剩余 62%" not in absent, absent
+            expired_quota = copy.deepcopy(snapshot)
+            expired_quota["account"]["rate_limits"][0]["secondary_limit"]["resets_at"] = int(time.time())-1
+            assert "Weekly 待更新" in text(provider.read(expired_quota))
+            ambiguous_quota = copy.deepcopy(snapshot)
+            ambiguous_quota["account"]["rate_limits"][0]["primary_limit"] = copy.deepcopy(
+                ambiguous_quota["account"]["rate_limits"][0]["secondary_limit"])
+            assert "weekly: 错误" in text(provider.read(ambiguous_quota))
+            assert "Weekly 剩余 62%" in text(provider.read(snapshot))
+
             newborn = copy.deepcopy(snapshot)
             newborn["thread"]["id"] = "019af75b-a000-7000-8000-000000000003"
             newborn["thread"]["agent"]["state"] = "ready"

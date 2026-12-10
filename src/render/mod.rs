@@ -350,6 +350,7 @@ fn category(metric: &str) -> Category {
         "git" => Category::Vcs,
         "context" => Category::Context,
         "cache" => Category::Cache,
+        "weekly" => Category::Quota,
         "duration" | "task.elapsed" => Category::Timing,
         "update" => Category::System,
         _ => Category::Session,

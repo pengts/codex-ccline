@@ -53,5 +53,6 @@ left = [
     "git",
     { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
     "cache",
+    "weekly",
 ]
 right = []

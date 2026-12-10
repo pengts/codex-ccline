@@ -90,6 +90,12 @@ pub fn spec(name: &str) -> Option<Spec> {
             IconKey::Cache,
             4,
         ),
+        "weekly" => (
+            &["remaining", "used", "status"],
+            "Weekly [剩余 {remaining}%][{status}]",
+            IconKey::Quota,
+            6,
+        ),
         "task.label" | "task.name" => (&["name"], "{name}", IconKey::Agent, 6),
         "task.status" => (&["status"], "{status}", IconKey::Agent, 3),
         "task.elapsed" => (&["elapsed"], "{elapsed}", IconKey::Duration, 5),
@@ -118,6 +124,21 @@ pub fn read(
 ) -> Result<Reading> {
     let t = &s.thread;
     Ok(match item.metric.as_str() {
+        "weekly" => {
+            let window = s
+                .weekly_window()?
+                .ok_or("Codex 尚未提供账户 weekly 七天额度（window_minutes=10080）")?;
+            if window.resets_at.is_some_and(|reset| reset <= now) {
+                Reading::default()
+                    .set("status", "待更新")
+                    .severity(Severity::Warn)
+            } else {
+                // The host allows usage above 100%; keep the negative remainder visible.
+                Reading::default()
+                    .set("remaining", quota_percent(100.0 - window.used_percent))
+                    .set("used", quota_percent(window.used_percent))
+            }
+        }
         "task.label" | "task.name" => {
             Reading::default().set("name", &local.task.as_ref().ok_or("没有子代理数据")?.label)
         }
@@ -295,6 +316,16 @@ pub fn read(
     })
 }
 
+fn quota_percent(value: f64) -> String {
+    if value > 0.0 && value < 0.1 {
+        return "<0.1".into();
+    }
+    if value < 0.0 && value > -0.1 {
+        return ">-0.1".into();
+    }
+    format!("{value:.1}").trim_end_matches(".0").to_owned()
+}
+
 pub fn compact(n: u64) -> String {
     if n < 1000 {
         n.to_string()
@@ -312,5 +343,107 @@ fn duration(seconds: i64) -> String {
         format!("{}m", seconds / 60)
     } else {
         format!("{}h{:02}m", seconds / 3600, seconds % 3600 / 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn weekly(account: Value) -> Result<Reading> {
+        let mut data: Value =
+            serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap();
+        data["account"] = account;
+        let state = Snapshot::parse(data)?;
+        read(
+            &ItemConfig {
+                metric: "weekly".into(),
+                ..ItemConfig::default()
+            },
+            &state,
+            &LocalData::default(),
+            1000,
+            Path::new("/demo"),
+        )
+    }
+
+    fn account(primary: Value, secondary: Value) -> Value {
+        json!({"rate_limits":[{"limit_id":"codex","primary_limit":primary,"secondary_limit":secondary}]})
+    }
+
+    fn window(minutes: Value, used: Value) -> Value {
+        json!({"window_minutes":minutes,"used_percent":used,"resets_at":2000})
+    }
+
+    #[test]
+    fn weekly_selects_seven_day_window_in_either_slot_and_keeps_zero_and_overage() {
+        for used in [0.0, 38.0, 100.0, 108.5, 99.96] {
+            let expected = match used {
+                0.0 => "100",
+                38.0 => "62",
+                100.0 => "0",
+                108.5 => "-8.5",
+                _ => "<0.1",
+            };
+            let week = window(json!(10080), json!(used));
+            let short = window(json!(300), json!(99));
+            for (primary, secondary) in
+                [(short.clone(), week.clone()), (week.clone(), short.clone())]
+            {
+                let reading = weekly(account(primary, secondary)).unwrap();
+                assert_eq!(reading.get("remaining").unwrap().text, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn weekly_never_guesses_missing_ambiguous_or_invalid_quota() {
+        for missing in [
+            Value::Null,
+            json!({}),
+            json!({"rate_limits":[]}),
+            json!({"rate_limits":[{"limit_id":"other-plan","primary_limit":window(json!(10080),json!(10))}]}),
+            account(Value::Null, window(Value::Null, json!(10))),
+            account(window(json!(300), json!(10)), Value::Null),
+        ] {
+            assert!(weekly(missing).unwrap_err().contains("尚未提供"));
+        }
+        let valid = window(json!(10080), json!(38));
+        assert!(
+            weekly(account(valid.clone(), valid.clone()))
+                .unwrap_err()
+                .contains("两个")
+        );
+        let mut duplicate = account(valid.clone(), Value::Null);
+        let repeated = duplicate["rate_limits"][0].clone();
+        duplicate["rate_limits"]
+            .as_array_mut()
+            .unwrap()
+            .push(repeated);
+        assert!(weekly(duplicate).unwrap_err().contains("多个"));
+        assert!(weekly(account(window(json!(10080), json!(-1)), Value::Null)).is_err());
+        assert!(weekly(account(window(json!(10080), json!("38")), Value::Null)).is_err());
+        let mut invalid_reset = valid;
+        invalid_reset["resets_at"] = json!(-1);
+        assert!(weekly(account(invalid_reset, Value::Null)).is_err());
+    }
+
+    #[test]
+    fn weekly_marks_passed_reset_as_awaiting_update_instead_of_filling_the_quota() {
+        let mut week = window(json!(10080), json!(38));
+        week["resets_at"] = json!(1000);
+        let reading = weekly(account(week.clone(), Value::Null)).unwrap();
+        assert!(reading.get("remaining").is_none());
+        assert_eq!(reading.get("status").unwrap().text, "待更新");
+        week["resets_at"] = Value::Null;
+        assert_eq!(
+            weekly(account(week, Value::Null))
+                .unwrap()
+                .get("remaining")
+                .unwrap()
+                .text,
+            "62"
+        );
     }
 }
