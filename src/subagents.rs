@@ -101,7 +101,6 @@ struct Log {
 #[derive(Default)]
 pub struct Reader {
     logs: HashMap<String, Log>,
-    errors: HashMap<String, String>,
 }
 
 pub fn query(db: &Path, sql: &str) -> Result<Vec<Value>> {
@@ -234,25 +233,20 @@ impl Reader {
         if row.history_mode == "legacy"
             || (telemetry && path.try_exists().map_err(|e| e.to_string())?)
         {
-            if let Some(previous) = self.errors.get(&row.id) {
-                error = Some(previous.clone());
-            } else {
-                let mut next = self.logs.get(&row.id).cloned().unwrap_or_default();
-                match read_log(
-                    path,
-                    &row.id,
-                    &mut next,
-                    details && row.history_mode == "legacy",
-                ) {
-                    Ok(()) => {
-                        self.logs.insert(row.id.clone(), next);
-                        log = self.logs.get(&row.id);
-                    }
-                    Err(e) => {
-                        self.errors.insert(row.id.clone(), e.clone());
-                        error = Some(e);
-                    }
+            let mut next = self.logs.get(&row.id).cloned().unwrap_or_default();
+            match read_log(
+                path,
+                &row.id,
+                &mut next,
+                details && row.history_mode == "legacy",
+            ) {
+                Ok(()) => {
+                    self.logs.insert(row.id.clone(), next);
+                    log = self.logs.get(&row.id);
                 }
+                // Leave the last successful offset unchanged. The failed data is
+                // displayed as an error and will be read again on the next refresh.
+                Err(e) => error = Some(e),
             }
         }
         let (status, started, completed) = match row.history_mode.as_str() {
@@ -279,7 +273,7 @@ impl Reader {
             },
             other => return Err(format!("{}: 不支持 history_mode={other}", row.id)),
         };
-        let status = if row.edge_status == "closed" {
+        let status = if row.edge_status == "closed" && status != "failed" {
             "closed".into()
         } else {
             status

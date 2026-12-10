@@ -116,6 +116,21 @@ impl Runtime {
                     }
                 }
                 Update::Children(id, value) => {
+                    let had_error = self
+                        .children
+                        .get(&id)
+                        .and_then(|e| e.value.as_ref())
+                        .is_some_and(|value| match value {
+                            Err(_) => true,
+                            Ok(children) => children.iter().any(|c| c.error.is_some()),
+                        });
+                    if had_error
+                        && value
+                            .as_ref()
+                            .is_ok_and(|children| children.iter().all(|c| c.error.is_none()))
+                    {
+                        eprintln!("codex-ccline [{id}]: subagent: 读取已恢复");
+                    }
                     self.children.insert(
                         id,
                         ChildrenEntry {
@@ -212,8 +227,9 @@ impl Runtime {
                 pending: false,
                 updated: None,
             });
+            // Keep a failed result visible until a scheduled fresh read succeeds.
+            // Do not permanently stop observing task completion after a read error.
             if !entry.pending
-                && !matches!(entry.value, Some(Err(_)))
                 && entry
                     .updated
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(sub.refresh_ms))

@@ -188,11 +188,12 @@ pub(super) fn render(
     let mut diagnostics = Vec::new();
     let mut agents = Vec::new();
     let summary = match &local.children {
-        None => "子代理: 读取中".to_owned(),
+        None => Some("子代理: 读取中".to_owned()),
         Some(Err(error)) => {
             diagnostics.push(format!("subagent: {error}"));
-            "子代理: 读取错误".into()
+            Some("子代理: 读取错误（定期重读）".into())
         }
+        Some(Ok(children)) if !children.iter().any(|c| c.visible(sub.show_completed)) => None,
         Some(Ok(children)) => {
             let visible = children
                 .iter()
@@ -203,6 +204,9 @@ pub(super) fn render(
             if visible.len() > shown {
                 label.push_str(&format!(" · 另 {} 个未展开", visible.len() - shown));
             }
+            if children.iter().any(|child| child.error.is_some()) {
+                label.push_str(" · 定期重读");
+            }
             for child in children {
                 if let Some(error) = &child.error {
                     diagnostics.push(format!("{}: {error}", child.label));
@@ -211,19 +215,22 @@ pub(super) fn render(
             for child in visible.into_iter().take(shown) {
                 agents.push(agent_lines(child, &theme, now)?);
             }
-            label
+            Some(label)
         }
     };
     let Painted { left, right } =
         paint_line(main, s, cfg, local, now, home, &theme, &mut diagnostics)?;
-    let mut header = vec![
-        styled(summary, &theme, Token::Session),
-        styled(" | ", &theme, Token::Separator),
-    ];
-    header.extend(left);
-    if !right.is_empty() {
-        header.push(styled(" | ", &theme, Token::Separator));
-        header.extend(right);
+    let mut header = Vec::new();
+    if let Some(summary) = summary {
+        header.push(styled(summary, &theme, Token::Session));
+    }
+    for side in [left, right] {
+        if !side.is_empty() {
+            if !header.is_empty() {
+                header.push(styled(" | ", &theme, Token::Separator));
+            }
+            header.extend(side);
+        }
     }
     let mut nodes = vec![one_line(&header, depth)];
     if !agents.is_empty() {

@@ -163,8 +163,78 @@ def main():
             paths['child-0'].write_text('broken\n')
             until(provider, modern, lambda t: '读取错误' in t)
             paths['child-0'].write_text(broken)
+            until(provider, modern, lambda t: '/root/child-2' in t and '错误' not in t)
         finally:
-            assert provider.close()
+            assert '读取已恢复' in provider.close()
+
+        # Every footer mode hides an empty/finished block, then observes new work.
+        edges = state.execute("SELECT * FROM thread_spawn_edges WHERE parent_thread_id='parent'").fetchall()
+        turns = history.execute('SELECT * FROM thread_turns').fetchall()
+        for mode in ('rows', 'summary', 'compact'):
+            mode_config = home / f'idle-{mode}.toml'
+            mode_config.write_text((ROOT/'config.toml').read_text().replace('display = "rows"', f'display = "{mode}"').replace('refresh_ms = 2000', 'refresh_ms = 500'))
+            state.execute("DELETE FROM thread_spawn_edges WHERE parent_thread_id='parent'")
+            state.commit()
+            provider = Provider(BIN, mode_config, home)
+            def idle(value):
+                return 'subagent' not in value and '子代理' not in value and '/root/' not in value and '错误' not in value and '读取中' not in value
+            try:
+                empty = until(provider, modern, idle)
+                assert len(empty['children']) == 1 and '\n' not in text(empty), text(empty)
+                assert not text(empty).startswith(' | '), text(empty)
+                state.executemany('INSERT INTO thread_spawn_edges VALUES(?,?,?)', edges)
+                state.commit()
+                until(provider, modern, lambda t: '运行' in t)
+                history.execute("UPDATE thread_turns SET status='completed',completed_at=?", (now,))
+                history.commit()
+                finished = until(provider, modern, idle)
+                assert len(finished['children']) == 1, finished
+                state.execute("UPDATE thread_spawn_edges SET status='closed' WHERE parent_thread_id='parent'")
+                state.commit()
+                closed = until(provider, modern, idle)
+                assert len(closed['children']) == 1, closed
+                # A failed turn must remain visible, even if its edge was closed.
+                history.execute("UPDATE thread_turns SET status='failed' WHERE thread_id='child-0'")
+                history.commit()
+                until(provider, modern, lambda t: '失败' in t)
+                # Reopen an existing child for its next round without restarting MCP.
+                state.execute("UPDATE thread_spawn_edges SET status='open' WHERE child_thread_id='child-0'")
+                state.commit()
+                history.execute("UPDATE thread_turns SET status='inProgress',completed_at=NULL WHERE thread_id='child-0'")
+                history.commit()
+                until(provider, modern, lambda t: '运行' in t and '失败' not in t)
+                # Ending status can be written before its timestamp. Do not hide the
+                # missing field as completion, and do recover after the next write.
+                history.execute("UPDATE thread_turns SET status='completed' WHERE thread_id='child-0'")
+                history.commit()
+                until(provider, modern, lambda t: '错误' in t and '定期重读' in t)
+                history.execute("UPDATE thread_turns SET completed_at=? WHERE thread_id='child-0'", (now,))
+                history.commit()
+                until(provider, modern, idle)
+            finally:
+                diagnostics = provider.close()
+                assert 'completed_at' in diagnostics and '读取已恢复' in diagnostics, diagnostics
+                state.execute("DELETE FROM thread_spawn_edges WHERE parent_thread_id='parent'")
+                state.executemany('INSERT INTO thread_spawn_edges VALUES(?,?,?)', edges)
+                state.commit()
+                history.execute('DELETE FROM thread_turns')
+                history.executemany('INSERT INTO thread_turns VALUES(?,?,?,?,?,?)', turns)
+                history.commit()
+
+        # show_completed=true explicitly retains finished tasks in every mode.
+        history.execute("UPDATE thread_turns SET status='completed',completed_at=?", (now,))
+        history.commit()
+        for mode in ('rows', 'summary', 'compact'):
+            keep = home / f'keep-{mode}.toml'
+            keep.write_text((home/f'idle-{mode}.toml').read_text().replace('show_completed = false', 'show_completed = true'))
+            provider = Provider(BIN, keep, home)
+            try:
+                until(provider, modern, lambda t: '完成' in t and '读取中' not in t)
+            finally:
+                provider.close()
+        history.execute('DELETE FROM thread_turns')
+        history.executemany('INSERT INTO thread_turns VALUES(?,?,?,?,?,?)', turns)
+        history.commit()
 
         monitor = Monitor(home, 80)
         try:
@@ -230,7 +300,7 @@ def main():
         assert '末条记录尚未完整写入' in once(ok=False)
         state.close()
         history.close()
-    print('Watch isolation, all agents, summary, narrow PTY, detail scrolling, live updates, missing data and explicit failures: passed')
+    print('Watch isolation, compact/summary/rows idle lifecycle, recovery, failed turns, narrow PTY, detail scrolling and explicit failures: passed')
 
 
 if __name__ == '__main__':

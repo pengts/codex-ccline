@@ -4,7 +4,7 @@ use codex_ccline::{
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "codex-ccline 0.4.1 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
+const HELP: &str = "codex-ccline 0.4.2 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
 
 命令:
   preview                  显示内置样例（不是实时数据）
@@ -40,6 +40,8 @@ weekly 读取 Codex 账户七天额度快照，显示剩余百分比，不增加
 支持多行、子代理、13 种配色、plain/bracket/pill/powerline；自动左右对齐需要 Codex >=0.174.0。
 subagent.display=summary 将子代理行改为数量总览；watch 面板不受底栏高度限制。
 subagent.display=compact 在原生底栏横排子代理，每个上下两行；compact_columns=1..3 固定显示前几项并提示剩余数量，需要 Codex >=0.174.0。
+所有底栏模式在成功确认没有可展示子代理时隐藏整个子代理区域；新任务出现后恢复。
+子代理读取错误保持可见，按 refresh_ms 定期重读，成功恢复时记录到 MCP stderr。
 子代理多行需要 Codex 全屏模式：/tui 或 tui.fullscreen_transcript=true；不要使用 --no-alt-screen。
 安装后重启 Codex，打开 /statusline 选择 Codex CCometixLine。
 修改显示配置后重启 Codex 以重新加载。

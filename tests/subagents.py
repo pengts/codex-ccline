@@ -51,12 +51,35 @@ def main():
             other=copy.deepcopy(snapshot);other['thread']['id']='other-parent'
             switched=text(until(provider,other,lambda t:'/root/foreign' in t))
             assert '/root/git_field' not in switched,switched
+            intact=paths['child-foreign'].read_text()
             paths['child-foreign'].write_text('broken\n')
-            until(provider,other,lambda t:'task.status: 错误' in t)
+            until(provider,other,lambda t:'task.status: 错误' in t and '定期重读' in t)
+            # Repairing a file must clear the reader's error without restarting MCP.
+            paths['child-foreign'].write_text(intact)
+            until(provider,other,lambda t:'/root/foreign' in t and '错误' not in t and '50%' in t)
             state.execute('DROP TABLE thread_spawn_edges');state.commit()
-            until(provider,snapshot,lambda t:'subagent: 错误' in t)
+            until(provider,snapshot,lambda t:'subagent: 错误' in t and '定期重读' in t)
+            # A repaired, genuinely empty relation is the only reason to hide.
+            state.execute('CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT PRIMARY KEY,status TEXT)');state.commit()
+            until(provider,snapshot,lambda t:'subagent' not in t and '/root/' not in t)
+            state.execute('INSERT INTO thread_spawn_edges VALUES(?,?,?)',(parent,'child-git_field','open'));state.commit()
+            until(provider,snapshot,lambda t:'/root/git_field' in t and '错误' not in t)
+            # A legacy completion record may be observed before its final newline.
+            # Report that incomplete write, then read it again rather than latching
+            # the error or skipping the incomplete bytes.
+            legacy_parent=copy.deepcopy(snapshot);legacy_parent['thread']['id']='legacy-parent'
+            legacy_path=home/'legacy-child.jsonl'
+            legacy_path.write_text(json.dumps({'type':'session_meta','payload':{'id':'legacy-child'}})+'\n'+json.dumps({'type':'event_msg','timestamp':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now-10)),'payload':{'type':'task_started'}})+'\n')
+            state.execute('INSERT INTO threads VALUES(?,?,?,?,?,?,?,?,?)',('legacy-child','/root/legacy',None,'child-model','medium',str(repo),now-10,str(legacy_path),'legacy'))
+            state.execute('INSERT INTO thread_spawn_edges VALUES(?,?,?)',('legacy-parent','legacy-child','open'));state.commit()
+            until(provider,legacy_parent,lambda t:'/root/legacy' in t and '运行中' in t)
+            ending=json.dumps({'type':'event_msg','timestamp':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now)),'payload':{'type':'task_complete'}})
+            with legacy_path.open('a') as f:f.write(ending)
+            until(provider,legacy_parent,lambda t:'读取错误' in t and '定期重读' in t)
+            with legacy_path.open('a') as f:f.write('\n')
+            until(provider,legacy_parent,lambda t:'/root/legacy' not in t and 'subagent' not in t)
         finally:
-            diagnostics=provider.close();assert 'thread_spawn_edges' in diagnostics,diagnostics
+            diagnostics=provider.close();assert 'thread_spawn_edges' in diagnostics and '读取已恢复' in diagnostics,diagnostics
         state.close();history.close()
 
         # V1 config, right alignment on modern hosts, strict failure on older hosts.

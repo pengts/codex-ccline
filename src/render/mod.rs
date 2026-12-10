@@ -79,10 +79,15 @@ pub fn render_all(
             None => rows.push(message("subagent: 读取中")),
             Some(Err(e)) => {
                 diagnostics.push(format!("subagent: {e}"));
-                rows.push(message("subagent: 错误"));
+                rows.push(message("subagent: 错误（定期重读）"));
             }
+            Some(Ok(list)) if !list.iter().any(|c| c.visible(sub.show_completed)) => {}
             Some(Ok(list)) if sub.display == crate::config::SubagentDisplay::Summary => {
-                rows.push(message(&crate::subagents::summary(list)));
+                let mut label = crate::subagents::summary(list);
+                if list.iter().any(|child| child.error.is_some()) {
+                    label.push_str(" · 定期重读");
+                }
+                rows.push(message(&label));
                 for child in list {
                     if let Some(error) = &child.error {
                         diagnostics.push(format!("{}: {error}", child.label));
@@ -121,8 +126,10 @@ pub fn render_all(
                     row.left.insert(0, Span::raw("↳ "));
                     if let Some(error) = &task.error {
                         diagnostics.push(format!("{}: {error}", task.label));
-                        row.left
-                            .push(Span::styled(" [读取错误]", Style::fg(Color::Ansi16(1))));
+                        row.left.push(Span::styled(
+                            " [读取错误·定期重读]",
+                            Style::fg(Color::Ansi16(1)),
+                        ));
                     }
                     rows.push(row);
                 }
@@ -446,7 +453,8 @@ mod tests {
         assert!(!preview.plain.contains("/root/layout"));
         assert!(!cfg.subagent_uses("context"));
         let preview = crate::demo(&cfg, None, false).unwrap();
-        assert!(preview.plain.contains("子代理 0"));
+        assert!(!preview.plain.contains("子代理"));
+        assert_eq!(preview.plain.lines().count(), 1);
     }
     #[test]
     fn main_and_task_rows_are_distinct() {
