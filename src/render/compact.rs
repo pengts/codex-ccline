@@ -114,11 +114,22 @@ fn agent_lines(child: &Child, theme: &Theme, now: i64) -> Result<[Line; 2]> {
     )];
     match &model.reasoning_level {
         Some(effort) => bottom.push(styled(
-            format!(" · {}", short_text(effort, 8)),
+            format!(" {}", short_text(effort, 8)),
             theme,
             Token::Muted,
         )),
-        None => bottom.push(styled(" · 等级未提供", theme, Token::Muted)),
+        None => bottom.push(styled(" 等级未提供", theme, Token::Muted)),
+    }
+    if let Some(suffix) = model.fast_suffix() {
+        bottom.push(styled(
+            format!(" {suffix}"),
+            theme,
+            if suffix == "fast" {
+                Token::Ok
+            } else {
+                Token::Muted
+            },
+        ));
     }
     let context = &child.snapshot.thread.usage.context;
     let context = match (context.used_percentage, context.used_tokens) {

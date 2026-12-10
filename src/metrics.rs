@@ -64,8 +64,8 @@ pub struct Spec {
 pub fn spec(name: &str) -> Option<Spec> {
     let (fields, template, icon, color): (&[&str], _, _, _) = match name {
         "model" => (
-            &["name", "effort"],
-            "{name}[ · {effort}]",
+            &["name", "effort", "fast"],
+            "{name}[ {effort}][ {fast}]",
             IconKey::Model,
             14,
         ),
@@ -206,6 +206,17 @@ pub fn read(
             let mut r = Reading::default().set("name", &t.model.display_name);
             if let Some(e) = &t.model.reasoning_level {
                 r = r.set_role("effort", e, Role::Muted);
+            }
+            if let Some(suffix) = t.model.fast_suffix() {
+                r = r.set_role(
+                    "fast",
+                    suffix,
+                    if suffix == "fast" {
+                        Role::Good
+                    } else {
+                        Role::Muted
+                    },
+                );
             }
             r
         }
@@ -373,6 +384,45 @@ fn duration(seconds: i64) -> String {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn combined_model_template_uses_one_space_and_explicit_fast_state() {
+        let mut data: Value =
+            serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap();
+        for (tier, suffix) in [
+            (json!("fast"), " fast"),
+            (json!("priority"), " fast"),
+            (json!("normal"), ""),
+            (json!("default"), ""),
+            (Value::Null, " fast?"),
+            (json!("acme-priority"), " fast?"),
+        ] {
+            data["thread"]["model"]["service_tier"] = tier;
+            // A display label must never override an unknown or disabled tier.
+            data["thread"]["model"]["service_tier_display_name"] = json!("Fast");
+            let snapshot = Snapshot::parse(data.clone()).unwrap();
+            let reading = read(
+                &ItemConfig {
+                    metric: "model".into(),
+                    ..ItemConfig::default()
+                },
+                &snapshot,
+                &LocalData::default(),
+                1000,
+                Path::new("/demo"),
+            )
+            .unwrap();
+            let pieces =
+                crate::widgets::template::render(spec("model").unwrap().template, &reading);
+            let text = pieces.iter().map(|p| p.text.as_str()).collect::<String>();
+            assert_eq!(text, format!("gpt-5.3-codex high{suffix}"));
+            let old = crate::widgets::template::render("{name}[ · {effort}]", &reading);
+            assert_eq!(
+                old.iter().map(|p| p.text.as_str()).collect::<String>(),
+                "gpt-5.3-codex · high"
+            );
+        }
+    }
 
     fn fast(tier: Value, label: Value) -> Result<Reading> {
         let mut data: Value =

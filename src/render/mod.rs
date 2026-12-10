@@ -462,8 +462,10 @@ mod tests {
         };
         let r = render(&s, &cfg, &local, 1000, Path::new("/demo")).unwrap();
         assert!(r.plain.contains("42% · 84.0k tokens"));
-        assert!(r.plain.contains("88% 累计命中"));
-        assert!(r.plain.contains("Fast 开"));
+        assert!(r.plain.contains("gpt-5.3-codex high fast |"));
+        assert!(!r.plain.contains("累计命中"));
+        assert!(!r.plain.contains("Fast 开"));
+        assert!(!cfg.uses("git") && !cfg.uses("cache") && !cfg.uses("fast"));
     }
     #[test]
     fn demo_subagents_do_not_inherit_main_thread_fast_setting() {
@@ -471,7 +473,14 @@ mod tests {
         cfg.subagent.as_mut().unwrap().left =
             vec![Item::Name("task.label".into()), Item::Name("fast".into())];
         let preview = crate::demo(&cfg, None, true).unwrap();
-        assert!(preview.plain.lines().next().unwrap().contains("Fast 开"));
+        assert!(
+            preview
+                .plain
+                .lines()
+                .next()
+                .unwrap()
+                .contains("high fast |")
+        );
         assert!(
             preview
                 .plain
@@ -480,6 +489,31 @@ mod tests {
                 .unwrap()
                 .contains("Fast 未提供")
         );
+    }
+    #[test]
+    fn compact_model_block_marks_child_fast_unknown_without_parent_inheritance() {
+        let cfg = Config::parse(include_str!("../../examples/compact.toml")).unwrap();
+        let preview = crate::demo(&cfg, None, true).unwrap();
+        assert!(
+            preview
+                .plain
+                .lines()
+                .next()
+                .unwrap()
+                .contains("high fast |")
+        );
+        assert_eq!(
+            preview
+                .plain
+                .lines()
+                .nth(2)
+                .unwrap()
+                .matches("high fast?")
+                .count(),
+            3
+        );
+        assert!(!preview.plain.contains("main *"));
+        assert!(!preview.plain.contains("累计命中"));
     }
     #[test]
     fn unsupported_right_alignment_is_explicit() {

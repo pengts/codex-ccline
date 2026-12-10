@@ -49,6 +49,15 @@ pub struct Model {
     pub service_tier: Option<String>,
     pub service_tier_display_name: Option<String>,
 }
+impl Model {
+    pub fn fast_suffix(&self) -> Option<&'static str> {
+        match self.service_tier.as_deref() {
+            Some("fast" | "priority") => Some("fast"),
+            Some("normal" | "default") => None,
+            _ => Some("fast?"),
+        }
+    }
+}
 #[derive(Debug, Deserialize, Clone)]
 pub struct Workspace {
     pub cwd: String,

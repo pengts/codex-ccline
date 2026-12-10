@@ -97,7 +97,9 @@ def main():
         original = '# preserved user comment\nmodel="test"\n[mcp_servers.other]\ncommand="echo"\n[tui]\nstatus_line=["model"]\n'
         (home / "config.toml").write_text(original)
         main_config=base / "main-config.toml"
-        main_config.write_text((ROOT / "config.toml").read_text().replace("enabled = true", "enabled = false"))
+        defaults = (ROOT / "config.toml").read_text().replace("enabled = true", "enabled = false")
+        # Optional legacy fields remain supported, but are no longer in defaults.
+        main_config.write_text(defaults.replace('"weekly",', '"weekly", "fast", "git", "cache",'))
         command(binary, "install", "--codex-home", home, "--config", main_config, "--activate")
         installed = home / "codex-ccline/codex-ccline"
         config = home / "codex-ccline/config.toml"
@@ -120,6 +122,22 @@ def main():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"type": "session_meta", "payload": {
                 "id": s["thread"]["id"], "timestamp": stamp.isoformat()}}) + "\n")
+
+        default_config = base / "default-display.toml"
+        default_config.write_text(defaults)
+        default_provider = Provider(installed, default_config, home)
+        try:
+            for tier, suffix in [("fast", " fast"), ("priority", " fast"), ("normal", ""), (None, " fast?"), ("acme-priority", " fast?")]:
+                sample = copy.deepcopy(snapshot)
+                sample['thread']['model']['service_tier'] = tier
+                value = wait_ready(default_provider, sample)
+                assert value.split(' | ')[0] == f'◆ gpt-5.3-codex high{suffix}', value
+                assert 'Fast ' not in value and '累计命中' not in value and 'main *' not in value, value
+                assert '15m' in value and '状态栏移植' in value and 'Weekly 剩余 62%' in value, value
+        finally:
+            diagnostics = default_provider.close()
+            expected_loading = f"codex-ccline [{snapshot['thread']['id']}]: duration: 会话时长读取中"
+            assert all(line == expected_loading for line in diagnostics.splitlines()), diagnostics
 
         provider = Provider(installed, config, home)
         try:

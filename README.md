@@ -2,7 +2,7 @@
 
 基于 [CCometixLine 2.0.1](https://github.com/Haleclipse/CCometixLine/tree/v2.0.1) 的轻量 Codex CLI 原生状态栏，用 Rust 实现。
 
-在终端底部显示模型、Fast 开关、目录、会话名称、时长、Git 状态、上下文用量、累计缓存命中率和账户 weekly 剩余额度。面向标准 OpenAI Codex CLI，通过实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
+在终端底部显示模型与 effort、Fast 后缀、目录、会话名称、时长、上下文用量和账户 weekly 剩余额度。Git 状态、累计缓存命中率和独立 Fast 字段可按需添加，默认不显示。面向标准 OpenAI Codex CLI，通过实验性 MCP 状态栏接口接入，支持主状态行、下方子代理行、多行布局和左右分组。
 
 [快速开始](#快速开始) · [配置](#配置) · [指标口径](#指标口径) · [常见问题](#常见问题) · [参与开发](CONTRIBUTING.md)
 
@@ -11,14 +11,14 @@
 以下是默认配置的内置样例，不是真实会话数据；实际终端中各字段带有颜色：
 
 ```text
-◆ gpt-5.3-codex · high | » Fast 开 | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ⎇ main * ↑1 | ◑ 42% · 84.0k tokens | ≈ 88% 累计命中 | ◷ Weekly 剩余 62%
+◆ gpt-5.3-codex high fast | ▣ projects/codex-ccline | # 状态栏移植 | ◷ 15m | ◑ 42% · 84.0k tokens | ◷ Weekly 剩余 62%
 ```
 
 - 使用 ccline 的文本模板、Unicode 仪表和颜色组件。
 - 字段可增删、排序，可调整图标、颜色、分隔符和上下文仪表样式。
 - 一个常驻 Rust 进程处理状态栏请求，刷新时不重新启动渲染程序。
 - Fast 状态直接读取当前会话快照；切换模式或会话时自动更新，不按模型名称或速度猜测。
-- Git 查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
+- 启用 Git 字段后，查询在后台执行，默认缓存 2 秒；已读取的会话起始时间缓存在内存中。
 - 默认不发起网络请求；启用更新检查后仅访问本项目 GitHub Releases，不依赖 Node.js、tmux 或修改版 Codex。
 - 子代理按父会话精确绑定，根据回合记录区分运行、完成、失败和中断。
 - `watch` 在独立终端窗格中显示全部直属子代理，支持任务详情、最近活动、模型、上下文及回合耗时；底栏可切换为数量总览。
@@ -28,7 +28,7 @@
 
 ## 当前状态与兼容性
 
-当前版本为 **0.4.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.4.1**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
@@ -138,19 +138,26 @@ fullscreen_transcript = true
 [[line]]
 left = [
     "model",
-    "fast",
     { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
     "session_name",
     "duration",
-    "git",
     { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
-    "cache",
     "weekly",
 ]
 right = []
 ```
 
 删除某个条目即可停用该字段，移动条目即可调整顺序。每行左右两侧合计最多 12 个条目，至少一侧非空。增加 `[[line]]` 可以增加主状态行。
+
+0.4.1 的 `model` 默认在同一个 block 中用单空格连接名称、effort 和 Fast 后缀。默认配置与紧凑示例已移除独立 `fast`、`git`、`cache` 条目。已有个人配置不会在升级时被覆盖：请从实际使用的 `[[line]].left/right` 删除这三个条目；子代理 rows 中如有 `git` / `cache` 也可删除。不要删除必需的 `[git]` 配置表，没有启用 Git 字段就不会启动 Git 查询。
+
+如果以前给 `model` 指定了自定义 `format`，改为以下条目即可应用合并样式：
+
+```toml
+{ metric = "model", format = "{name}[ {effort}][ {fast}]" }
+```
+
+没有自定义格式时只写 `"model"` 即可。块内部使用单空格，不再输出 `·` 或独立的 Fast 图标；块之间仍使用 `separator`。目录、会话名称、时长、上下文和 Weekly 可以按原顺序保留。
 
 修改后检查并预览：
 
@@ -205,9 +212,9 @@ compact_columns = 3
 以下为简化的示意，数值不是实时数据：
 
 ```text
-子代理 4 · 运行 4 · 另 1 个未展开 | 主会话模型 | Fast 开 | main | Weekly 93%
+子代理 4 · 运行 4 · 另 1 个未展开 | 主会话模型 xhigh fast | 目录 | 会话名 | 时长 | Weekly 93%
 /root/layout 运行中 · 最近(5s前): 修改布局 │ /root/git_field 运行中 · 最近(3s前): 执行测试 │ /root/duration 运行中 · 最近(4s前): 检查计时
-gpt-5.3-codex · high | 7% · 67.3k | 32s  │ gpt-5.3-codex · high | 8% · 76.0k | 28s       │ gpt-5.3-codex · high | 5% · 48.7k | 21s
+gpt-5.3-codex high fast? | 7% · 67.3k | 32s │ gpt-5.3-codex high fast? | 8% · 76.0k | 28s │ gpt-5.3-codex high fast? | 5% · 48.7k | 21s
 ```
 
 - **固定展示**：沿用明确父子关系，按创建时间、ID 的稳定顺序选择前几个，不按时间自动轮换。总数涵盖全部直属子代理；`show_completed` 控制哪些任务可展开，剩余可见任务明确显示“另 N 个未展开”。例如完成的任务在默认设置下会退出展开列表，后面的任务补上。
@@ -344,7 +351,7 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 
 | 指标 | 显示内容 | 模板字段 |
 | --- | --- | --- |
-| `model` | 模型名称和推理等级 | `name`、`effort` |
+| `model` | 模型名称、推理等级与 Fast 后缀，合为一个 block | `name`、`effort`、`fast` |
 | `fast` | 当前会话 Fast 开关；由 service tier 自动识别 | `status`、`tier`、`label` |
 | `dir` | 工作目录；`parent` 显示最后两级目录 | `path`、`name` |
 | `session_name` | 当前会话名称；没有名称时显示“未命名” | `name` |
@@ -368,26 +375,26 @@ Powerline 的 `join` / `end` 支持 `flat`、`arrow`、`round`、`slant`、`back
 
 ### Fast 模式
 
-0.2.3 默认在主状态行的 `"model"` 后加入 `"fast"`。这是显示选项，不会改变 Codex 的服务等级。数据来自当前快照的 `thread.model.service_tier`，每次刷新重新读取，无需额外网络请求、日志扫描或配置文件推断。
+从 0.4.1 起，`model` 的默认模板为 `{name}[ {effort}][ {fast}]`。模型、effort 和 Fast 后缀属于同一个 block，例如 `GPT-6.2-Astra xhigh fast`；确认未开启 Fast 时只显示 `GPT-6.2-Astra xhigh`。这是显示选项，不会改变 Codex 的服务等级。数据来自当前快照的 `thread.model.service_tier`，每次刷新重新读取，无需额外网络请求、日志扫描或配置文件推断。
 
-| Codex 报告的值 | 默认显示 |
-| --- | --- |
-| `fast` / `priority` | `Fast 开` |
-| `normal` / `default` | `Fast 关` |
-| 字段缺失或 `null` | `Fast 未提供`，不判断为关闭 |
-| 其他服务等级 | `Fast 未知（等级名称 / 原值）`，没有名称时仅显示原值 |
+| Codex 报告的值 | `model` 后缀 | 可选独立 `fast` 字段 |
+| --- | --- | --- |
+| `fast` / `priority` | `fast` | `Fast 开` |
+| `normal` / `default` | 不加后缀 | `Fast 关` |
+| 字段缺失或 `null` | `fast?` | `Fast 未提供` |
+| 其他服务等级 | `fast?` | `Fast 未知（等级名称 / 原值）`，没有名称时仅显示原值 |
 
 官方 Codex 0.172/0.174 在会话设置确认后将 `priority` 映射为 `fast`、默认模式映射为 `normal`；初始化期间可能尚未提供该字段。其他自定义等级不会按名称模糊匹配为 Fast。非字符串、空字符串或控制字符会被明确报告为无效快照。
 
 若模型支持，可在 Codex 中用 `/fast` 切换；插件在收到新快照后更新显示。`tier` 是原始服务等级，`label` 是 Codex 提供的展示名称。只有展示名称而没有 `service_tier` 时仍显示未提供。
 
-已有安装升级会保留个人配置。在已有 `[[line]].left` 的 `"model"` 后插入 `"fast"`，或者以下无图标字段，然后检查并重启 Codex：
+`fast?` 表示无法确认，不能当作关闭。只有展示名称 `Fast` 而没有有效的 `service_tier` 时也显示 `fast?`。如果需要单独查看原始状态，旧的 `fast` 指标仍然支持，例如：
 
 ```toml
 { metric = "fast", icon = "", format = "Fast {status}" }
 ```
 
-子代理默认不显示 Fast：目前本地子代理记录没有提供相应服务等级。若在子代理行添加该字段，将显示未提供，不继承主会话的 Fast 状态。
+目前本地子代理记录没有提供服务等级，因此默认模型块和 compact 模型行会显示 `fast?`，不继承主会话的 Fast 状态。旧的自定义模板 `{name}[ · {effort}]` 仍有效，但不包含 Fast 后缀。修改实际使用的配置后，检查并重启 Codex。
 
 ### Weekly 剩余额度
 

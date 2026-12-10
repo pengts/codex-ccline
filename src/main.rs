@@ -4,7 +4,7 @@ use codex_ccline::{
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "codex-ccline 0.4.0 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
+const HELP: &str = "codex-ccline 0.4.1 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
 
 命令:
   preview                  显示内置样例（不是实时数据）
@@ -31,7 +31,9 @@ const HELP: &str = "codex-ccline 0.4.0 — 基于 CCometixLine 2.0.1 的 Codex �
   --version                显示版本
 
 运行要求: Codex CLI >= 0.171.0；Git 字段需要 git；分页会话的时长需要 sqlite3。
-缓存显示累计输入 token 的命中率，不显示缓存过期倒计时。
+model 默认将名称、effort、Fast 合并为一个 block；开启时加 fast，关闭时不加，缺失或未知时加 fast?。
+默认不显示独立 Fast、Git 分支和累计缓存命中率；git/cache/fast 仍可手动添加。
+可选 cache 显示累计输入 token 的命中率，不显示缓存过期倒计时。
 主状态行支持 model/fast/dir/session_name/duration/git/context/cache/weekly/update。
 fast 自动读取当前会话的 service_tier，不请求网络；缺失显示未提供，其他等级显示原值且不推测开关。
 weekly 读取 Codex 账户七天额度快照，显示剩余百分比，不增加网络查询；重置时间已过显示待更新。

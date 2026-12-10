@@ -1,5 +1,5 @@
 # Codex adaptation of the supplied CCometixLine 2.0.1 layout.
-# cache = cumulative cache-read input / total input; no expiry estimate.
+# The model block includes effort and an explicit Fast suffix.
 # Subagents are read from Codex's local parent-child and turn records.
 version = 2
 preset = "cometix"
@@ -40,7 +40,6 @@ left = [
     "model",
     { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
     "task.elapsed",
-    "git",
     { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
 ]
 right = []
@@ -48,13 +47,10 @@ right = []
 [[line]]
 left = [
     "model",
-    "fast",
     { metric = "dir", icon_color = "bright_yellow", options = { style = "parent" } },
     "session_name",
     "duration",
-    "git",
     { metric = "context", widget = "gauge", bar = "eighths", format = "{pct}%[ · {tokens} tokens]" },
-    "cache",
     "weekly",
 ]
 right = []
