@@ -1,4 +1,5 @@
 pub mod ansi;
+mod compact;
 pub mod span;
 pub mod width;
 
@@ -52,6 +53,9 @@ pub fn render_all(
     width: Option<usize>,
 ) -> Result<Rendered> {
     cfg.check_host(&s.app.cli_version)?;
+    if cfg.compact() {
+        return compact::render(s, cfg, local, now, home, width);
+    }
     let version = semver::Version::parse(&s.app.cli_version).map_err(|e| e.to_string())?;
     let modern = version >= semver::Version::new(0, 174, 0);
     let mut diagnostics = Vec::new();
@@ -405,6 +409,32 @@ if span.style.underline{props.insert("underline".into(),true.into());}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_groups_each_agent_and_keeps_overflow_visible() {
+        let mut cfg = Config::parse(include_str!("../../examples/compact.toml")).unwrap();
+        assert!(cfg.check_host("0.173.0").unwrap_err().contains("0.174.0"));
+        cfg.subagent.as_mut().unwrap().compact_columns = 2;
+        let rendered = crate::demo(&cfg, Some(120), true).unwrap();
+        assert!(rendered.plain.contains("另 1 个未展开"));
+        assert!(!rendered.plain.contains("/root/duration"));
+        assert_eq!(rendered.plain.lines().count(), 3);
+        assert!(
+            rendered
+                .plain
+                .lines()
+                .all(|s| width::display_width(s) <= 120)
+        );
+        let root = &rendered.tree["children"];
+        assert_eq!(root[0]["props"]["maxLines"], 1);
+        let columns = root[1]["children"].as_array().unwrap();
+        assert_eq!(columns.len(), 3); // Two whole columns and their divider.
+        for index in [0, 2] {
+            assert_eq!(columns[index]["type"], "col");
+            for row in columns[index]["children"].as_array().unwrap() {
+                assert_eq!(row["props"]["maxLines"], 1);
+            }
+        }
+    }
     #[test]
     fn summary_uses_one_row_and_reports_all_children() {
         let mut cfg = Config::parse(crate::config::DEFAULT).unwrap();

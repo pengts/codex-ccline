@@ -28,7 +28,7 @@ pub struct LocalData {
 enum Job {
     Session(String),
     Git(String, u64),
-    Children(String, bool),
+    Children(String, bool, bool),
 }
 enum Update {
     Session(String, Result<Option<i64>>),
@@ -80,8 +80,12 @@ impl Runtime {
                             let value = git_status_with_timeout(Path::new(&cwd), timeout);
                             Update::Git(cwd, value)
                         }
-                        Job::Children(parent, telemetry) => {
-                            let value = reader.read(&codex_home, &parent, telemetry);
+                        Job::Children(parent, telemetry, details) => {
+                            let value = if details {
+                                reader.read_details(&codex_home, &parent)
+                            } else {
+                                reader.read(&codex_home, &parent, telemetry)
+                            };
                             Update::Children(parent, value)
                         }
                     };
@@ -218,6 +222,7 @@ impl Runtime {
                     .try_send(Job::Children(
                         id.clone(),
                         cfg.subagent_uses("context") || cfg.subagent_uses("cache"),
+                        cfg.compact(),
                     ))
                     .map_err(|e| format!("子代理读取无法排队: {e}"))?;
                 entry.pending = true;

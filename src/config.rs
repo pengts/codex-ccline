@@ -28,6 +28,12 @@ pub struct Config {
 impl Config {
     pub fn check_host(&self, version: &str) -> Result<()> {
         let v = semver::Version::parse(version).map_err(|e| format!("Codex 版本无效: {e}"))?;
+        if self.compact() && v < semver::Version::new(0, 174, 0) {
+            return Err(
+                "compact 两行多列布局需要 Codex >=0.174.0 的 col/maxLines 支持；未自动切换布局"
+                    .into(),
+            );
+        }
         let right = self.line.iter().any(|l| !l.right.is_empty())
             || self
                 .subagent
@@ -84,6 +90,9 @@ fn default_refresh() -> u64 {
 fn enabled() -> bool {
     true
 }
+fn default_columns() -> usize {
+    3
+}
 #[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Subagent {
@@ -95,6 +104,8 @@ pub struct Subagent {
     pub show_completed: bool,
     #[serde(default)]
     pub display: SubagentDisplay,
+    #[serde(default = "default_columns")]
+    pub compact_columns: usize,
     pub left: Vec<Item>,
     #[serde(default)]
     pub right: Vec<Item>,
@@ -106,6 +117,7 @@ pub enum SubagentDisplay {
     #[default]
     Rows,
     Summary,
+    Compact,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -205,6 +217,15 @@ impl Config {
             }
             if sub.enabled && cfg.line.len() >= cfg.layout.max_rows {
                 return Err("启用子代理时至少留一行显示空间".into());
+            }
+            if !(1..=3).contains(&sub.compact_columns) {
+                return Err("subagent.compact_columns 必须为 1..3".into());
+            }
+            if cfg.compact() && (cfg.line.len() != 1 || cfg.layout.max_rows < 3) {
+                return Err(
+                    "compact 需要恰好一个 [[line]] 且 layout.max_rows >= 3（主行和两行子代理）"
+                        .into(),
+                );
             }
             subline = Line {
                 left: sub.left.clone(),
@@ -315,6 +336,11 @@ impl Config {
     pub fn subagents_enabled(&self) -> bool {
         self.subagent.as_ref().is_some_and(|s| s.enabled)
     }
+    pub fn compact(&self) -> bool {
+        self.subagent
+            .as_ref()
+            .is_some_and(|s| s.enabled && s.display == SubagentDisplay::Compact)
+    }
     pub fn subagent_uses(&self, metric: &str) -> bool {
         self.subagent
             .as_ref()
@@ -352,6 +378,13 @@ mod tests {
     fn rejects_invalid_and_unsupported_settings() {
         assert!(Config::parse(DEFAULT).is_ok());
         for text in [
+            DEFAULT.replace(
+                "display = \"rows\"",
+                "display = \"compact\"\ncompact_columns = 0",
+            ),
+            DEFAULT
+                .replace("display = \"rows\"", "display = \"compact\"")
+                .replace("max_rows = 3", "max_rows = 2"),
             DEFAULT.replace("2000", "0"),
             DEFAULT.replace("timeout_ms = 2000", "timeout_ms = 0"),
             DEFAULT.replace("{pct}", "{unknown}"),

@@ -42,7 +42,7 @@ pub fn demo(cfg: &config::Config, width: Option<usize>, agents: bool) -> Result<
         }))),
         update: Some(Ok(updates::Release {
             checked_at: now,
-            latest: Some("0.4.0".into()),
+            latest: Some("0.5.0".into()),
         })),
         children: Some(Ok(Vec::new())),
         ..LocalData::default()
@@ -69,7 +69,17 @@ pub fn demo(cfg: &config::Config, width: Option<usize>, agents: bool) -> Result<
                 created: now - 65,
                 snapshot: child.clone(),
                 error: None,
-                details: activity::Details::default(),
+                details: activity::Details {
+                    task: Some(activity::Record {
+                        text: ["修改布局", "执行 Git 字段测试", "检查计时逻辑"][i].into(),
+                        at: now - 65,
+                    }),
+                    activity: Some(activity::Record {
+                        text: ["消息: 修改布局", "命令: cargo test", "消息: 检查计时逻辑"][i]
+                            .into(),
+                        at: now - 5,
+                    }),
+                },
             };
             let data = LocalData {
                 started: Some(Ok(Some(now - 65))),

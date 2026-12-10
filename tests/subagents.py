@@ -76,10 +76,10 @@ def main():
         update_config=base/'update.toml'
         update_config.write_text(old.replace('check = false','check = true').replace('"cache",','"cache", "update",'))
         cache=home/'codex-ccline/update-cache.json';cache.parent.mkdir(exist_ok=True)
-        cache.write_text(json.dumps({'checked_at':int(time.time()),'latest':'0.4.0'}))
+        cache.write_text(json.dumps({'checked_at':int(time.time()),'latest':'0.5.0'}))
         provider=Provider(binary,update_config,home)
         try:
-            assert '更新 0.4.0' in text(provider.read(snapshot))
+            assert '更新 0.5.0' in text(provider.read(snapshot))
         finally:provider.close()
         cache.write_text('invalid json')
         provider=Provider(binary,update_config,home)

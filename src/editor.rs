@@ -64,6 +64,9 @@ pub fn run(path: &Path) -> Result<()> {
     if doc["subagent"].get("display").is_none() {
         doc["subagent"]["display"] = value("rows");
     }
+    if doc["subagent"].get("compact_columns").is_none() {
+        doc["subagent"]["compact_columns"] = value(3);
+    }
     terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)
         .map_err(|e| e.to_string())?;
@@ -91,14 +94,16 @@ pub fn run(path: &Path) -> Result<()> {
         )
         .map_err(|e| e.to_string())?;
         let mut out = io::stdout();
-        write!(out,"codex-ccline 配置  {}\r\n↑↓ 选择 · Tab 换分组 · Enter 编辑 · J/K 排序 · n 新行 · m 子代理布局 · Ctrl+S 保存 · q 放弃\r\n\r\n",path.display()).map_err(|e|e.to_string())?;
+        write!(out,"codex-ccline 配置  {}\r\n↑↓ 选择 · Tab 换分组 · Enter 编辑 · J/K 排序 · n 新行 · m 布局 · c 列数 · Ctrl+S 保存 · q 放弃\r\n\r\n",path.display()).map_err(|e|e.to_string())?;
         let entries = [
             format!("皮肤: {}", doc["skin"]),
             format!("配色: {}", doc["palette"]),
             format!("字符: {}", doc["glyphs"]),
             format!(
-                "子代理: {} · 布局: {}（m 切换）",
-                doc["subagent"]["enabled"], doc["subagent"]["display"]
+                "子代理: {} · 布局: {}（m） · compact 列数: {}（c）",
+                doc["subagent"]["enabled"],
+                doc["subagent"]["display"],
+                doc["subagent"]["compact_columns"]
             ),
             format!("完成任务: {}", doc["subagent"]["show_completed"]),
             format!("更新检查: {}", doc["update"]["check"]),
@@ -168,13 +173,24 @@ pub fn run(path: &Path) -> Result<()> {
             continue;
         }
         match key.code {
+            KeyCode::Char('c') => {
+                let current = doc["subagent"]["compact_columns"]
+                    .as_integer()
+                    .ok_or("compact 列数必须是整数")?;
+                if !(1..=3).contains(&current) {
+                    return Err("compact 列数必须为 1..3".into());
+                }
+                doc["subagent"]["compact_columns"] =
+                    value(if current == 3 { 1 } else { current + 1 });
+            }
             KeyCode::Char('m') => {
                 let current = doc["subagent"]["display"]
                     .as_str()
                     .ok_or("子代理 display 必须是字符串")?;
                 let next = match current {
                     "rows" => "summary",
-                    "summary" => "rows",
+                    "summary" => "compact",
+                    "compact" => "rows",
                     _ => return Err("未知子代理布局".into()),
                 };
                 doc["subagent"]["display"] = value(next);

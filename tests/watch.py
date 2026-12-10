@@ -14,6 +14,7 @@ import termios
 import time
 from pathlib import Path
 from integration import Provider, ROOT, text
+from subagents import until
 
 BIN = ROOT / 'target/release/codex-ccline'
 
@@ -137,6 +138,33 @@ def main():
         finally:
             provider.close()
         paths['child-0'].write_text(original)
+
+        # Native compact uses the same activity reader, shows a fixed prefix,
+        # and reports all remaining visible tasks instead of rotating them.
+        compact = home / 'compact.toml'
+        compact.write_text((ROOT/'examples/compact.toml').read_text().replace('refresh_ms = 2000','refresh_ms = 500'))
+        modern = json.loads(json.dumps(snapshot))
+        modern['app']['cli_version'] = '0.174.0'
+        provider = Provider(BIN, compact, home)
+        try:
+            tree = until(provider, modern, lambda t: '另 4 个未展开' in t and '/root/child-2' in t)
+            value = text(tree)
+            assert '/root/child-3' not in value and '/root/child-8' not in value, value
+            assert 'model-2' in value and '56.0k' in value and 'cargo test' in value, value
+            assert tree['children'][0]['props']['maxLines'] == 1
+            columns = tree['children'][1]['children']
+            assert len(columns) == 5
+            assert all(c['type'] == 'col' and len(c['children']) == 2 for c in columns)
+            assert all(row['props']['maxLines'] == 1 for c in columns for row in c['children'])
+            # An older host must receive an explicit version error.
+            error = provider.request('resources/read', {'uri':'ui://codex-ccline/footer', '_meta':{'com.openai/codex-statusline-state':snapshot}})
+            assert '0.174.0' in error['error']['message']
+            broken = paths['child-0'].read_text()
+            paths['child-0'].write_text('broken\n')
+            until(provider, modern, lambda t: '读取错误' in t)
+            paths['child-0'].write_text(broken)
+        finally:
+            assert provider.close()
 
         monitor = Monitor(home, 80)
         try:

@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory(prefix='ccline-editor-') as d:
     assert tomllib.loads(path.read_text())['line'][0]['right']==['model']
     path.write_text(source);run(path,[b'm',b'\x13'])
     assert tomllib.loads(path.read_text())['subagent']['display']=='summary'
+    path.write_text(source);run(path,[b'm',b'm',b'c',b'c',b'\x13'])
+    assert tomllib.loads(path.read_text())['subagent']['display']=='compact'
+    assert tomllib.loads(path.read_text())['subagent']['compact_columns']==2
     old=(ROOT/'examples/config-v1.toml').read_text()
     path.write_text(old);run(path,[b'\x13']);v=tomllib.loads(path.read_text());assert v['subagent']['enabled'] is False
     assert v['git']['timeout_ms']==2000
