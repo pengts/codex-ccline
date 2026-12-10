@@ -259,9 +259,6 @@ pub fn read(
                     if g.behind > 0 {
                         r = r.set("behind", format!("↓{}", g.behind));
                     }
-                    if local.refreshing {
-                        r = r.set("status", "刷新中");
-                    }
                     r
                 }
             }

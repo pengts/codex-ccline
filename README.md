@@ -25,7 +25,7 @@
 
 ## 当前状态与兼容性
 
-当前版本为 **0.2.0**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
+当前版本为 **0.2.1**，目前通过源码构建安装，尚未发布 GitHub Release、crates.io 或 npm 包。
 
 | 项目 | 要求或验证情况 |
 | --- | --- |
@@ -206,6 +206,8 @@ right = []
 | `layout.max_rows` | 1–8，默认 3；启用子代理需至少留一行，实际可见高度仍由 Codex 决定 |
 | `update.check` | 默认 `false`；开启后按需检查本仓库正式 Releases，并要求主行含 `update` 字段以显示结果或错误 |
 | `update.interval_hours` | 成功检查结果的缓存时长，必须大于 0，默认 24 小时 |
+
+Git 缓存到期后，后台查询期间继续显示上次成功的分支和状态，不再显示“刷新中”，避免文字宽度反复变化。查询成功后更新实际状态；查询失败或超时时显示“错误”，不会继续用旧结果掩盖失败。首次还没有任何结果时仍显示“读取中”。主状态行与子代理行采用相同规则。
 
 固定兼容选项为：`version = 2`、`preset = "cometix"`、`layout.width/padding = "auto"`、`layout.reserve = 0`。
 

@@ -4,7 +4,7 @@ use codex_ccline::{
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "codex-ccline 0.2.0 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
+const HELP: &str = "codex-ccline 0.2.1 — 基于 CCometixLine 2.0.1 的 Codex 原生状态栏
 
 命令:
   preview                  显示内置样例（不是实时数据）

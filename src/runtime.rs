@@ -20,7 +20,6 @@ pub struct GitInfo {
 pub struct LocalData {
     pub started: Option<Result<Option<i64>>>,
     pub git: Option<Result<Option<GitInfo>>>,
-    pub refreshing: bool,
     pub children: Option<Result<Vec<crate::subagents::Child>>>,
     pub update: Option<Result<crate::updates::Release>>,
     pub task: Option<crate::subagents::Child>,
@@ -191,7 +190,6 @@ impl Runtime {
                 e.pending = true;
             }
             data.git = e.value.clone();
-            data.refreshing = e.pending;
         }
         if cfg.update.check {
             if self.monitor.is_none() {
@@ -256,7 +254,6 @@ impl Runtime {
                 e.pending = true;
             }
             data.git = e.value.clone();
-            data.refreshing = e.pending;
         }
         Ok(data)
     }
@@ -530,6 +527,125 @@ fn parse_git(bytes: &[u8]) -> Result<GitInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_git_refresh_keeps_cached_display_and_reports_failures() {
+        let mut cfg = Config::parse(crate::config::DEFAULT).unwrap();
+        cfg.line = vec![crate::config::Line {
+            left: vec![crate::config::Item::Name("git".into())],
+            right: Vec::new(),
+        }];
+        cfg.subagent = None;
+        let snapshot = Snapshot::parse(
+            serde_json::from_str(include_str!("../examples/snapshot.json")).unwrap(),
+        )
+        .unwrap();
+        let cwd = snapshot.thread.workspace.cwd.clone();
+        let cached = GitInfo {
+            branch: "main".into(),
+            changed: 1,
+            conflicts: 0,
+            ahead: 2,
+            behind: 0,
+        };
+        let expected = crate::render::render(
+            &snapshot,
+            &cfg,
+            &LocalData {
+                git: Some(Ok(Some(cached.clone()))),
+                ..LocalData::default()
+            },
+            1000,
+            Path::new("/demo"),
+        )
+        .unwrap();
+        let (jobs, requests) = mpsc::sync_channel(32);
+        let (sender, updates) = mpsc::channel();
+        let mut runtime = Runtime {
+            jobs,
+            updates,
+            sessions: HashMap::new(),
+            git: HashMap::from([(
+                cwd.clone(),
+                GitEntry {
+                    value: Some(Ok(Some(cached))),
+                    pending: false,
+                    updated: Some(Instant::now() - Duration::from_millis(cfg.git.cache_ms + 1)),
+                },
+            )]),
+            children: HashMap::new(),
+            monitor: None,
+            codex_home: PathBuf::from("/unused"),
+        };
+        for _ in 0..3 {
+            let local = runtime.read(&snapshot, &cfg).unwrap();
+            let rendered =
+                crate::render::render(&snapshot, &cfg, &local, 1000, Path::new("/demo")).unwrap();
+            assert_eq!(rendered.plain, expected.plain);
+            assert_eq!(rendered.tree, expected.tree);
+            assert!(!rendered.plain.contains("刷新中"));
+        }
+        assert!(matches!(requests.try_recv().unwrap(), Job::Git(_, _)));
+        assert!(
+            requests.try_recv().is_err(),
+            "do not queue duplicate refreshes"
+        );
+
+        // Child rows use the same successful cache while a refresh is pending.
+        cfg.subagent = Config::parse(crate::config::DEFAULT).unwrap().subagent;
+        let child = crate::subagents::Child {
+            id: "child".into(),
+            label: "child".into(),
+            status: "running".into(),
+            started: Some(1),
+            completed: None,
+            created: 1,
+            snapshot: snapshot.clone(),
+            error: None,
+        };
+        let child_local = runtime.child_local(&child, &cfg).unwrap();
+        let item = crate::config::ItemConfig {
+            metric: "git".into(),
+            ..Default::default()
+        };
+        let reading =
+            crate::metrics::read(&item, &snapshot, &child_local, 1000, Path::new("/demo")).unwrap();
+        assert_eq!(reading.get("status").unwrap().text, "*");
+        cfg.subagent = None;
+
+        sender
+            .send(Update::Git(
+                cwd.clone(),
+                Ok(Some(GitInfo {
+                    branch: "main".into(),
+                    changed: 0,
+                    conflicts: 1,
+                    ahead: 0,
+                    behind: 0,
+                })),
+            ))
+            .unwrap();
+        let local = runtime.read(&snapshot, &cfg).unwrap();
+        let changed =
+            crate::render::render(&snapshot, &cfg, &local, 1000, Path::new("/demo")).unwrap();
+        assert!(changed.plain.contains("冲突"));
+
+        sender
+            .send(Update::Git(cwd, Err("test Git timeout".into())))
+            .unwrap();
+        let local = runtime.read(&snapshot, &cfg).unwrap();
+        let failed =
+            crate::render::render(&snapshot, &cfg, &local, 1000, Path::new("/demo")).unwrap();
+        assert!(failed.plain.contains("git: 错误"));
+        assert!(!failed.plain.contains("main"));
+        assert!(
+            failed
+                .diagnostics
+                .iter()
+                .any(|message| message.contains("test Git timeout"))
+        );
+    }
+
     #[test]
     fn git_rename_paths_are_not_status_records() {
         let g = parse_git(b"# branch.head main\0# branch.oid abcdef123\0# branch.ab +2 -1\x002 R. N... 1 1 1 h h R100 new\0? old filename\0? new file\0").unwrap();
